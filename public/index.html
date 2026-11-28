@@ -5,12 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FridgeFit</title>
   <meta name="description" content="Recipes from what you already have, starting with what's about to go bad.">
-  <meta name="theme-color" content="#2f6b3a">
+  <meta name="theme-color" content="#F6F5F1">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icons/icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="FridgeFit">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -20,6 +23,7 @@
       <div class="phone-notch"></div>
       <header id="appbar"></header>
       <main id="screen"></main>
+      <nav id="tabbar" aria-label="Main"></nav>
       <div id="toast" class="toast"></div>
     </div>
 
@@ -36,7 +40,7 @@
     </aside>
   </div>
 
-  <button id="logToggle" class="log-toggle" onclick="toggleLog()">📋 Log <span id="logCount">0</span></button>
+  <button id="logToggle" class="log-toggle" onclick="toggleLog()">Log <span id="logCount">0</span></button>
 
   <!-- Load order matters: the simulated AI data first, then the app -->
   <script src="lib/food.js"></script>

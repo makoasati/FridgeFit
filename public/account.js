@@ -102,7 +102,7 @@ function onSignedOut() {
 
 screens.loadError = () => `
   <div class="welcome">
-    <div class="welcome-art">📡</div>
+    <div class="icon-hero">${icon("wifiOff")}</div>
     <h2>We couldn't load your kitchen</h2>
     <p class="muted center">${escapeHtml(state.loadError || "Check your connection.")}</p>
     <button class="btn primary block" onclick="go('loading'); loadSavedData()">Try again</button>
@@ -115,7 +115,7 @@ screens.signIn = () => {
   if (BACKEND.accounts === "not-set-up") {
     return `
       <div class="welcome">
-        <div class="welcome-art">🥬🍅🍗</div>
+        <div class="welcome-hero"></div>
         <h1>FridgeFit</h1>
         <div class="notice">Sign-in isn't switched on for this server yet, so nothing can be saved. Check back soon.</div>
       </div>`;
@@ -126,7 +126,7 @@ screens.signIn = () => {
         value="${escapeHtml(si.email)}" onkeydown="if (event.key === 'Enter') sendSignInEmail()">
       <button class="btn primary block" onclick="sendSignInEmail()" ${si.busy ? "disabled" : ""}>${si.busy ? "Sending…" : "Email me a sign-in link"}</button>`
     : `
-      <div class="notice">📬 We sent an email to <b>${escapeHtml(si.email)}</b>. Tap the link in it, or type the code from it here.</div>
+      <div class="notice">We sent an email to <b>${escapeHtml(si.email)}</b>. Tap the link in it, or type the code from it here.</div>
       <label class="field-label" for="signInCode">Code from the email</label>
       <input id="signInCode" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" maxlength="10"
         onkeydown="if (event.key === 'Enter') verifySignInCode()">
@@ -134,10 +134,9 @@ screens.signIn = () => {
       <button class="btn ghost block" onclick="ACCOUNT.signIn = { email: ACCOUNT.signIn.email, sent: false, busy: false, error: '' }; render()">Use a different email</button>`;
   return `
     <div class="welcome sign-in">
-      <div class="welcome-art">🥬🍅🍗</div>
-      <h1>FridgeFit</h1>
-      <p class="lead">Recipes from what you already have, starting with what's about to go bad.</p>
-      <p class="muted center">Sign in so your groceries, tastes and meals are saved.</p>
+      <div class="welcome-hero"></div>
+      <h1>Cook what you have, before it goes bad.</h1>
+      <p class="lead">Recipe suggestions built from your groceries, ranked by what needs using first. Sign in so your groceries, tastes and meals are saved.</p>
       <a class="btn google block" href="/auth/signin/google">
         <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.7 13.3l7.9 6.1C12.5 13.6 17.8 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 6.9l7.4 5.7c4.3-4 6.9-9.9 6.9-17.1z"/><path fill="#FBBC05" d="M10.6 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.1C1 16.6 0 20.2 0 24s1 7.4 2.7 10.7l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.4-5.7c-2.1 1.4-4.8 2.2-8.5 2.2-6.2 0-11.5-4.1-13.4-9.9l-7.9 6.1C6.6 42.6 14.6 48 24 48z"/></svg>
         Continue with Google
@@ -243,7 +242,7 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 function accountButton() {
   if (!BACKEND.signedIn || ["signIn", "loading", "account", "loadError", "admin"].includes(state.screen)) return `<span class="appbar-note"></span>`;
   if (BACKEND.user && BACKEND.user.local) return `<span class="appbar-note"></span>`;
-  return `<button class="account-btn" onclick="openAccount()" aria-label="Your account">👤</button>`;
+  return `<button class="account-btn" onclick="openAccount()" aria-label="Your account">${icon("user")}</button>`;
 }
 
 async function openAccount() {
@@ -260,16 +259,19 @@ screens.account = () => {
   const u = ACCOUNT.usage;
   const email = BACKEND.user ? BACKEND.user.email : "";
   return `
-    <h2>Your account</h2>
+    <h2>Account</h2>
     <div class="card account-card">
       <div class="row-between"><span class="muted">Signed in as</span><b>${escapeHtml(email)}</b></div>
       ${u ? `<div class="row-between"><span class="muted">AI requests today</span><b>${Math.min(u.today, u.limit)} of ${u.limit}</b></div>` : ""}
     </div>
-    <button class="btn ghost block" onclick="go(state.accountBack || 'home')">Back</button>
-    <button class="btn ghost block" onclick="go('quizPrefs')">🍽️ Edit tastes and allergies</button>
-    ${BACKEND.user && BACKEND.user.admin ? `<button class="btn ghost block" onclick="openAdmin()">🛠️ Gmail beta requests (admin)</button>` : ""}
-    ${state.history && state.history.progress.mealsCooked ? `<button class="btn ghost block" onclick="openProgress()">📈 Your progress</button>` : ""}
-    <button class="btn ghost block" onclick="signOut()">Sign out</button>
+    <div class="menu-list">
+      <button class="menu-item" onclick="go('quizPrefs')">${icon("utensils")}<span>Tastes and allergies</span><span class="chev">${icon("chev")}</span></button>
+      <button class="menu-item" onclick="go('addGroceries')">${icon("receipt")}<span>Add groceries</span><span class="chev">${icon("chev")}</span></button>
+      ${state.history && state.history.progress.mealsCooked ? `<button class="menu-item" onclick="openProgress()">${icon("trend")}<span>Your progress</span><span class="chev">${icon("chev")}</span></button>` : ""}
+      ${BACKEND.user && BACKEND.user.admin ? `<button class="menu-item" onclick="openAdmin()">${icon("tools")}<span>Gmail beta requests (admin)</span><span class="chev">${icon("chev")}</span></button>` : ""}
+      <button class="menu-item" onclick="signOut()">${icon("signOut")}<span>Sign out</span></button>
+    </div>
+    ${state.setupDone ? "" : `<button class="btn ghost block" onclick="go(state.accountBack || 'home')">Back</button>`}
 
     <h3 class="section-label">Delete your account</h3>
     <p class="small-text muted">Deletes your groceries, quiz answers, saved recipes, meals and history, and disconnects Gmail. This can't be undone.</p>
@@ -398,7 +400,7 @@ screens.admin = () => {
       <h3 class="section-label">Waiting (${waiting.length})</h3>
       <p class="small-text muted">1. Copy these and add them in Google Cloud → Google Auth Platform → Audience → Test users. 2. Tap <b>Approved</b> on each.</p>
       <textarea id="waitingEmails" class="copy-box" readonly>${escapeHtml(waiting.map((r) => r.gmailAddress).join(", "))}</textarea>
-      <button class="btn ghost block" onclick="copyWaiting()">📋 Copy all waiting addresses</button>
+      <button class="btn ghost block" onclick="copyWaiting()">${icon("copy")}Copy all waiting addresses</button>
       ${waiting.map(row).join("")}` : `<div class="notice">No one is waiting.</div>`}
     ${L.requests.some((r) => r.status !== "requested") ? `<h3 class="section-label">Decided</h3>${L.requests.filter((r) => r.status !== "requested").map(row).join("")}` : ""}
     <p class="small-text muted">Removing someone here hides Gmail in their app. Also remove them from Google Cloud's test users to free the spot.</p>

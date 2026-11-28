@@ -51,12 +51,12 @@ screens.forward = () => {
     ${s.notice ? `<div class="notice ok">${escapeHtml(s.notice)}</div>` : ""}
     ${reading
       ? `<div class="loading-card"><div class="spinner"></div><span>Checking for receipts you forwarded…</span></div>`
-      : `<button class="btn primary block" onclick="scanForward()">🔍 Check for forwarded receipts</button>`}
+      : `<button class="btn primary block" onclick="scanForward()">Check for forwarded receipts</button>`}
 
     <h3 class="section-label">Forward from these addresses</h3>
-    ${verified.map((x) => `<div class="sender-row"><span>✓ ${escapeHtml(x.email)}</span>${f.senders.length > 1 ? removeLink(x.email) : ""}</div>`).join("")}
+    ${verified.map((x) => `<div class="sender-row"><span>${icon("check", "sm")}${escapeHtml(x.email)}</span>${f.senders.length > 1 ? removeLink(x.email) : ""}</div>`).join("")}
     ${pending.map((x) => `
-      <div class="sender-row pending"><span>⏳ ${escapeHtml(x.email)}</span>${removeLink(x.email)}</div>
+      <div class="sender-row pending"><span>${icon("hourglass", "sm")}${escapeHtml(x.email)}</span>${removeLink(x.email)}</div>
       <p class="small-text muted">To confirm it's yours: from <b>${escapeHtml(x.email)}</b>, send an email to the address above with <b>${escapeHtml(x.code)}</b> in the subject, then tap "Check for forwarded receipts".</p>`).join("")}
     <div class="write-in">
       <input id="newSender" class="text-input" type="email" placeholder="Another address you forward from">
@@ -161,17 +161,17 @@ screens.outlook = () => {
   const o = OUTLOOK;
   const body = !o.connected ? `
       <div class="expect-card">
-        <div class="expect-row"><span class="expect-icon">🔒</span><div><b>Read-only.</b><span>FridgeFit can read your email but can't send, delete or change anything. You can disconnect any time.</span></div></div>
-        <div class="expect-row"><span class="expect-icon">🧾</span><div><b>Only grocery receipts and orders.</b><span>We look for receipts and orders from grocery stores and delivery apps from the last 3 weeks, and read only those.</span></div></div>
-        <div class="expect-row"><span class="expect-icon">🤖</span><div><b>Read by AI, then forgotten.</b><span>Matching emails go to our AI provider (Anthropic) to pick out the food. We don't store the email text, use it for ads, sell it, or use it to train AI models.</span></div></div>
+        <div class="expect-row"><span class="expect-icon">${icon("lock")}</span><div><b>Read-only.</b><span>FridgeFit can read your email but can't send, delete or change anything. You can disconnect any time.</span></div></div>
+        <div class="expect-row"><span class="expect-icon">${icon("receipt")}</span><div><b>Only grocery receipts and orders.</b><span>We look for receipts and orders from grocery stores and delivery apps from the last 3 weeks, and read only those.</span></div></div>
+        <div class="expect-row"><span class="expect-icon">${icon("sparkle")}</span><div><b>Read by AI, then forgotten.</b><span>Matching emails go to our AI provider (Anthropic) to pick out the food. We don't store the email text, use it for ads, sell it, or use it to train AI models.</span></div></div>
       </div>
       <p class="small-text muted">Microsoft will show FridgeFit as an "unverified" app, which is expected for a small app. Personal Outlook and Hotmail accounts work; some work or school accounts may need their IT department's approval. <a href="/privacy.html" target="_blank" rel="noopener">Privacy policy</a></p>
       <button class="btn primary block" onclick="connectOutlook()">Connect Outlook</button>`
     : `
-      <div class="notice ok">✓ Connected as ${escapeHtml(o.email || "your Outlook account")}</div>
+      <div class="notice ok">Connected as ${escapeHtml(o.email || "your Outlook account")}</div>
       ${s.stage === "reading"
         ? `<div class="loading-card"><div class="spinner"></div><span>Looking for grocery receipts and reading them…</span></div>`
-        : `<button class="btn primary block" onclick="scanOutlook()">🔍 Find my grocery receipts</button>`}
+        : `<button class="btn primary block" onclick="scanOutlook()">Find my grocery receipts</button>`}
       <button class="link" onclick="disconnectOutlook()">Disconnect Outlook</button>`;
   return `
     ${setupProgress(4)}
@@ -225,10 +225,10 @@ async function scanOutlook() {
 function emailSourceCards(real) {
   if (!real) return "";
   return [
-    FORWARD.available ? sourceCard({ key: "forward", icon: "📨", onclick: "openForward()",
+    FORWARD.available ? sourceCard({ key: "forward", icon: "forward", onclick: "openForward()",
       title: { first: "Forward receipts by email", again: "Check forwarded receipts" },
       hint: "Forward receipts to FridgeFit's address, by hand or automatically. Works with Gmail and any email." }) : "",
-    OUTLOOK.configured ? sourceCard({ key: "outlook", icon: "📬", onclick: "openOutlook()",
+    OUTLOOK.configured ? sourceCard({ key: "outlook", icon: "inbox", onclick: "openOutlook()",
       title: { first: "Connect Outlook", again: "Scan Outlook again" },
       hint: "Outlook or Hotmail. Finds grocery receipts from the last 3 weeks. Read-only." }) : "",
   ].join("");

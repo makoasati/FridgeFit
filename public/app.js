@@ -321,6 +321,59 @@ function escapeHtml(text) {
   return String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
+/* Line icons (Lucide-style, 24×24, stroked). icon("clock") or icon("clock", "sm"). Used instead of emoji. */
+const ICONS = {
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  gauge: '<path d="M4 18a8 8 0 1 1 16 0"/><path d="m12 18 4-6"/>',
+  check: '<path d="m5 12 5 5 9-10"/>',
+  back: '<path d="m15 18-6-6 6-6"/>',
+  chev: '<path d="m9 18 6-6-6-6"/>',
+  bookmark: '<path d="M6 4h12v17l-6-4-6 4z"/>',
+  home: '<path d="M4 11 12 4l8 7v9h-5v-6H9v6H4z"/>',
+  fridge: '<rect x="6" y="3" width="12" height="18" rx="2"/><path d="M6 10h12M9 6v2M9 13v3"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  swap: '<path d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/>',
+  receipt: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>',
+  camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+  image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+  inbox: '<path d="M3 13h5l1 3h6l1-3h5"/><path d="M5 5h14l2 8v6H3v-6z"/>',
+  forward: '<path d="m15 10 5 5-5 5"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/>',
+  clipboard: '<rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h4"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  alert: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/>',
+  leaf: '<path d="M5 19C5 10 10 5 19 5c0 9-5 14-14 14z"/><path d="M5 19 13 11"/>',
+  x: '<path d="M6 6l12 12M18 6 6 18"/>',
+  pencil: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13 7 4 4"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  sparkle: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/>',
+  trend: '<path d="m3 17 6-6 4 4 8-8"/><path d="M15 7h6v6"/>',
+  hourglass: '<path d="M6 3h12M6 21h12M7 3c0 5 10 5 10 9s-10 4-10 9M17 3c0 5-10 5-10 9"/>',
+  jar: '<path d="M8 3h8v3H8z"/><path d="M7 6h10a1 1 0 0 1 1 1v12a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V7a1 1 0 0 1 1-1z"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+  moon: '<path d="M20 14A8 8 0 1 1 10 4a6 6 0 0 0 10 10z"/>',
+  bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/>',
+  book: '<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/>',
+  utensils: '<path d="M7 3v8M5 3v5a2 2 0 0 0 4 0V3M7 11v10M17 3c-2 0-3 2-3 5v5h3v8"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/>',
+  wifiOff: '<path d="M3 3l18 18M8.5 16.5a5 5 0 0 1 7 0M5 13a10 10 0 0 1 5-2.7M19 13a10 10 0 0 0-2.3-1.6M12 20h.01"/>',
+  tools: '<path d="M14 7a4 4 0 0 1 5 5l-9 9-4-4 9-9z"/><path d="M5 5l4 4"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
+  signOut: '<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>',
+  next: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+  prev: '<path d="M19 12H5M11 6l-6 6 6 6"/>',
+};
+function icon(name, size = "") {
+  return `<svg class="ic ${size}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ""}</svg>`;
+}
+const BRAND = `<span class="brand-mark">${icon("leaf")}</span>FridgeFit`;
+
+/* A neutral tile with the cuisine name, for recipes without a photo (the built-in demo recipes) */
+function cuisineLabel(r) {
+  return `<span class="cuisine-label">${escapeHtml(r.cuisine || (r.tags || [])[0] || "")}</span>`;
+}
+
 function go(screen) {
   state.screen = screen;
   document.getElementById("toast").classList.remove("show");
@@ -337,14 +390,14 @@ function toast(message) {
 }
 
 function chip(label, selected, onclick, extraClass = "") {
-  const check = selected && !extraClass.includes("no-check") ? "✓ " : "";
+  const check = selected && !extraClass.includes("no-check") ? icon("check") : "";
   return `<button class="chip ${selected ? "selected" : ""} ${extraClass}" onclick="${onclick}">${check}${escapeHtml(label)}</button>`;
 }
 
 function expectationCard(which) {
   const rows = {
-    learn: `<div class="expect-row"><span class="expect-icon">📈</span><div><b>Suggestions get better the more you cook.</b><span>Day one is a starting point. FridgeFit learns from what you cook, skip, and enjoy.</span></div></div>`,
-    estimate: `<div class="expect-row"><span class="expect-icon">🧾</span><div><b>Your inventory is our best estimate. You'll confirm ingredients before cooking.</b><span>Freshness is always an estimated range, never an exact date.</span></div></div>`,
+    learn: `<div class="expect-row"><span class="expect-icon">${icon("trend")}</span><div><b>Suggestions get better the more you cook.</b><span>Day one is a starting point. FridgeFit learns from what you cook, skip, and enjoy.</span></div></div>`,
+    estimate: `<div class="expect-row"><span class="expect-icon">${icon("receipt")}</span><div><b>Your inventory is our best estimate. You'll confirm ingredients before cooking.</b><span>Freshness is always an estimated range, never an exact date.</span></div></div>`,
   };
   const list = which === "both" ? ["learn", "estimate"] : [which];
   return `<div class="expect-card">${list.map((k) => rows[k]).join("")}</div>`;
@@ -359,9 +412,9 @@ function lowerFirst(text) {
 function ratingLine(r) {
   if (r.predictedRating == null) return "";        // catalog recipes have no rating until people rate them
   if (!state.progress) {
-    return `⭐ Early guess: <b>about ${(Math.round(r.predictedRating * 2) / 2).toFixed(1)} / 5</b>`;
+    return `Early estimate <b>${(Math.round(r.predictedRating * 2) / 2).toFixed(1)} / 5</b>`;
   }
-  return `⭐ Predicted for you: <b>${r.predictedRating.toFixed(1)} / 5</b>`;
+  return `Predicted for you <b>${r.predictedRating.toFixed(1)} / 5</b>`;
 }
 
 /* The inventory item for an id, if it's still usable (not spoiled or missing) */
@@ -486,17 +539,17 @@ const screens = {};
 
 /* ---- While account.js finds out who is signed in ---- */
 screens.loading = () => `
-  <div class="welcome"><div class="welcome-art">🥬🍅🍗</div><p class="muted center">Loading your kitchen…</p></div>`;
+  <div class="loading-screen"><div class="spinner"></div><p class="muted center">Loading your kitchen…</p></div>`;
 
 /* ---- Step 1a: Welcome + honest expectations ---- */
 screens.welcome = () => `
   <div class="welcome">
-    <div class="welcome-art">🥬🍅🍗</div>
-    <h1>Welcome to FridgeFit</h1>
-    <p class="lead">Recipes you'll actually want to make from what you already have, starting with what's about to go bad.</p>
+    <div class="welcome-hero"></div>
+    <h1>Cook what you have, before it goes bad.</h1>
+    <p class="lead">Recipes you'll actually want to make from what you already have, ranked by what needs using first.</p>
     <h3 class="section-label">Before we start</h3>
     ${expectationCard("both")}
-    <p class="muted center">Setup takes about 2 minutes and only happens once.</p>
+    <p class="muted center small-text">Setup takes about 2 minutes and only happens once.</p>
     <button class="btn primary block" onclick="startSetup()">Get started</button>
   </div>`;
 
@@ -525,19 +578,19 @@ screens.quizPrefs = () => {
     <h2>Tell us your preferences</h2>
     <p class="muted">Tap all that apply. You can change these later.</p>
 
-    <div class="quiz-block"><h4>🍽️ Cuisines you like</h4><div class="chips">${multi("cuisines", sorted("cuisines"))}</div>
+    <div class="quiz-block"><h4>Cuisines you like</h4><div class="chips">${multi("cuisines", sorted("cuisines"))}</div>
       ${writeIn("cuisines", "Another cuisine? Type it")}</div>
-    <div class="quiz-block"><h4>🙅 Dislikes</h4><div class="chips">${multi("dislikes", q.dislikes)}</div></div>
+    <div class="quiz-block"><h4>Dislikes</h4><div class="chips">${multi("dislikes", q.dislikes)}</div></div>
     <div class="quiz-block allergy ${state.quizError ? "error" : ""}" id="allergyBlock">
-      <h4>⚠️ Allergies <span class="required">Required</span></h4>
+      <h4>Allergies <span class="required">Required</span></h4>
       <p class="hint">Recipes, swaps, and substitutions will never include these.</p>
       <div class="chips">${multi("allergies", sorted("allergies"))}</div>
       ${writeIn("allergies", "Another allergy? Type it")}
       ${state.quizError ? `<p class="error-text">Please choose your allergies, or “No allergies”, to continue.</p>` : ""}
     </div>
-    <div class="quiz-block"><h4>👩‍🍳 Cooking skill</h4><div class="chips one-line">${single("skill", q.skills, "no-check")}</div></div>
-    <div class="quiz-block"><h4>⏱️ Time on weeknights</h4><div class="chips">${single("time", q.times)}</div></div>
-    <div class="quiz-block"><h4>💵 Weekly food budget</h4><div class="chips">${single("budget", q.budgets)}</div></div>
+    <div class="quiz-block"><h4>Cooking skill</h4><div class="chips one-line">${single("skill", q.skills, "no-check")}</div></div>
+    <div class="quiz-block"><h4>Time on weeknights</h4><div class="chips">${single("time", q.times)}</div></div>
+    <div class="quiz-block"><h4>Weekly food budget</h4><div class="chips">${single("budget", q.budgets)}</div></div>
 
     <button class="btn primary block" onclick="finishPrefs()">Continue</button>`;
 };
@@ -549,7 +602,7 @@ screens.quizTaste = () => {
     const a = state.tasteAnswers[r.id];
     return `
       <div class="taste-tile ${a ? "answered-" + a : ""}">
-        <div class="taste-emoji" style="background:${r.bg}">${r.emoji}</div>
+        <div class="taste-emoji" ${r.image ? `style="background-image:url('${escapeHtml(r.image)}/medium')" role="img" aria-label="${escapeHtml(r.name)}"` : ""}>${r.image ? "" : escapeHtml(r.cuisine)}</div>
         <div class="taste-name">${escapeHtml(r.name)}</div>
         <div class="taste-cuisine">${r.cuisine}</div>
         <div class="taste-buttons">
@@ -573,10 +626,10 @@ screens.quizTaste = () => {
    sees what each source added, and can add another source before reviewing the full list. */
 function sourceCard({ key, icon, title, hint, onclick, badge }) {
   const done = (state.sourcesDone || {})[key];
-  const status = done ? `<span class="badge done">✓ ${done.items} added</span>` : badge ? `<span class="badge ${badge.cls}">${badge.text}</span>` : "";
+  const status = done ? `<span class="badge done">${done.items} added</span>` : badge ? `<span class="badge ${badge.cls}">${badge.text}</span>` : "";
   return `
   <button class="option-card ${done ? "is-done" : ""}" onclick="${onclick}">
-    <span class="option-icon">${icon}</span>
+    <span class="option-icon">${ICONS[icon] ? window.icon(icon) : icon}</span>
     <span><b>${done ? title.again : title.first}</b><small>${done ? done.note : hint}</small></span>
     ${status}
   </button>`;
@@ -592,25 +645,25 @@ screens.addGroceries = () => {
     ? "Add from as many places as you like. Each one fills in what the others missed."
     : `We track perishables only (produce, meat, dairy). ${SIM.pantryNote}`}</p>
   ${photoSummary()}
-  ${sourceCard({ key: "receipt", icon: "🧾", onclick: "snapReceipt()",
+  ${sourceCard({ key: "receipt", icon: "receipt", onclick: "snapReceipt()",
     title: { first: "Snap or upload a receipt", again: "Add another receipt" },
     hint: real ? "AI reads every line. Fastest way to start." : "Fastest way to start. Uses a sample receipt in this prototype.",
     badge: count ? null : { cls: "", text: "Recommended" } })}
-  ${sourceCard({ key: "photo", icon: "📷", onclick: "snapFridge()",
+  ${sourceCard({ key: "photo", icon: "camera", onclick: "snapFridge()",
     title: { first: "Snap your fridge or pantry", again: "Add another photo" },
     hint: real ? "Catches food that isn't on a receipt. AI asks about anything it can't tell." : "Optional extra, not required.",
     badge: real ? null : { cls: "light", text: "Optional" } })}
-  ${real ? sourceCard({ key: "paste", icon: "📋", onclick: "pasteReceipt()",
+  ${real ? sourceCard({ key: "paste", icon: "clipboard", onclick: "pasteReceipt()",
     title: { first: "Paste a receipt email", again: "Paste another email" },
     hint: "Copy an order confirmation or e-receipt and paste it. Nothing to connect." }) : ""}
   ${typeof emailSourceCards === "function" ? emailSourceCards(real) : ""}
-  ${!real || GMAIL.allowed ? sourceCard({ key: "email", icon: "📧", onclick: "connectEmail()",
+  ${!real || GMAIL.allowed ? sourceCard({ key: "email", icon: "mail", onclick: "connectEmail()",
     title: { first: "Connect Gmail", again: "Scan Gmail again" },
     hint: real ? "Finds grocery receipts and orders from the last 3 weeks. Read-only." : "Simulated: no real account is connected.",
     badge: real && BACKEND.accounts !== "local" ? { cls: "light", text: "Beta" } : null })
     : gmailRequestCard()}
   ${count
-    ? `<button class="btn primary block" onclick="go('perishables')">Review my ${count} perishable${count === 1 ? "" : "s"} →</button>`
+    ? `<button class="btn primary block" onclick="go('perishables')">Review my ${count} perishable${count === 1 ? "" : "s"}</button>`
     : expectationCard("estimate")}`;
 };
 
@@ -621,12 +674,12 @@ screens.receipt = () => {
   const lines = r.lines.map((l) => {
     let note = "";
     if (scanned) {
-      if (l.kind === "perishable") note = `<span class="rnote ok">✓ Perishable</span>`;
+      if (l.kind === "perishable") note = `<span class="rnote ok">Perishable</span>`;
       if (l.kind === "pantry") note = `<span class="rnote pantry">Pantry staple, assumed on hand</span>`;
       if (l.kind === "unclear") {
         note = state.unclearAnswer && state.unclearAnswer !== "no"
-          ? `<span class="rnote ok">✓ ${state.unclearAnswer === "yes" ? "Confirmed" : "Corrected"} by you</span>`
-          : `<span class="rnote unclear">? Unclear</span>`;
+          ? `<span class="rnote ok">${state.unclearAnswer === "yes" ? "Confirmed" : "Corrected"} by you</span>`
+          : `<span class="rnote unclear">Unclear</span>`;
       }
     }
     return `<div class="rline ${scanned && l.kind === "unclear" && (!state.unclearAnswer || state.unclearAnswer === "no") ? "flag" : ""}">
@@ -638,7 +691,7 @@ screens.receipt = () => {
   if (scanned && !state.unclearAnswer) {
     question = `
       <div class="question-card">
-        <div class="q-title">❓ Quick question</div>
+        <div class="q-title">Quick question</div>
         <p class="q-text">${uq.question}</p>
         <div class="row">
           <button class="btn primary" onclick="answerUnclear('yes')">Yes</button>
@@ -664,10 +717,10 @@ screens.receipt = () => {
       <div class="rline total"><span>TOTAL</span><span>${r.total}</span></div>
       ${state.receiptStage === "scanning" ? `<div class="scan-overlay"><div class="spinner"></div>Reading your receipt…</div>` : ""}
     </div>
-    ${state.receiptStage === "preview" ? `<button class="btn primary block" onclick="scanReceipt()">📸 Use sample receipt photo</button>` : ""}
+    ${state.receiptStage === "preview" ? `<button class="btn primary block" onclick="scanReceipt()">${icon("camera")}Use sample receipt photo</button>` : ""}
     ${question}
     ${scanned && state.unclearAnswer && state.unclearAnswer !== "no"
-      ? `<button class="btn primary block" onclick="go('perishables')">See my perishables →</button>` : ""}`;
+      ? `<button class="btn primary block" onclick="go('perishables')">See my perishables</button>` : ""}`;
 };
 
 /* ---- Step 1f: Perishables with estimated freshness; confirm / correct / remove ---- */
@@ -680,13 +733,13 @@ screens.perishables = () => {
   }).join("");
   return `
     ${setupProgress(5)}
-    <h2>Your perishables</h2>
-    <p class="muted">Confirm, correct, or remove anything that's off.</p>
-    ${expectationCard("estimate")}
+    <h2>${state.setupDone ? "Kitchen" : "Your perishables"}</h2>
+    <p class="muted">Freshness is an estimate. Confirm, correct, or remove anything that's off.</p>
+    ${state.setupDone ? "" : expectationCard("estimate")}
     ${body || `<p class="muted center">No perishables left. Add groceries to get suggestions.</p>`}
     ${addItemForm()}
-    ${BACKEND.mode === "real" ? `<button class="btn ghost block" onclick="go('addGroceries')">＋ Add from a receipt, photo or Gmail</button>` : ""}
-    <div class="note-card">🫙 ${SIM.pantryNote}</div>
+    ${BACKEND.mode === "real" ? `<button class="btn ghost block" onclick="go('addGroceries')">${icon("receipt")}Add from a receipt, photo or email</button>` : ""}
+    <div class="note-card">${icon("jar")}<span>${SIM.pantryNote}</span></div>
     <button class="btn primary block" onclick="savePerishables()">${state.setupDone ? "Save and update tonight's recipes" : "Save and see tonight's recipes"}</button>`;
 };
 
@@ -699,7 +752,7 @@ const ADD_WHEN = {
 
 function addItemForm() {
   const a = state.adding;
-  if (!a) return `<button class="btn ghost block" onclick="state.adding={when:'soon'}; render()">＋ Add an item</button>`;
+  if (!a) return `<button class="btn ghost block" onclick="state.adding={when:'soon'}; render()">${icon("plus")}Add an item</button>`;
   return `
     <div class="item-row editing add-item">
       <div class="edit-fields">
@@ -780,12 +833,12 @@ function perishableRow(item) {
       <div class="item-main">
         <div class="item-name">${escapeHtml(item.name)} <span class="qty">· ${escapeHtml(item.qty)}</span></div>
         <span class="fresh-tag ${item.urgency}">${item.freshness}</span>
-        <div class="confidence">${confirmed ? "✓ Confirmed by you" : item.source ? item.confidence : "AI: " + item.confidence}</div>
+        <div class="confidence">${confirmed ? "Confirmed by you" : item.source ? item.confidence : "AI: " + item.confidence}</div>
       </div>
       <div class="item-actions">
-        <button class="icon-btn ${confirmed ? "done" : ""}" title="Confirm" onclick="confirmItem('${item.id}')">✓</button>
-        <button class="icon-btn" title="Correct" onclick="state.editingItem='${item.id}'; render()">✎</button>
-        <button class="icon-btn danger" title="Remove" onclick="removeItem('${item.id}')">✕</button>
+        <button class="icon-btn ${confirmed ? "done" : ""}" title="Confirm" aria-label="Confirm" onclick="confirmItem('${item.id}')">${icon("check")}</button>
+        <button class="icon-btn" title="Correct" aria-label="Correct" onclick="state.editingItem='${item.id}'; render()">${icon("pencil")}</button>
+        <button class="icon-btn danger" title="Remove" aria-label="Remove" onclick="removeItem('${item.id}')">${icon("x")}</button>
       </div>
     </div>`;
 }
@@ -803,46 +856,75 @@ screens.home = () => {
         : h.mode === "tonight" && !state.inventory.some((i) => inventoryItem(i.id))
           ? `<div class="notice">Your grocery list is empty, so there's nothing to cook around yet. <button class="link" onclick="go('addGroceries')">Add groceries</button></div>`
           : `<p class="muted center">No recipes match that yet. Try another search or chip.</p>`;
-  const savedIds = state.saved.filter((id) => recipeById(id));
-  const saved = savedIds.length
-    ? `<h4 class="group-title">❤️ Saved for later (${savedIds.length})</h4>` +
-      savedIds.map((id) => {
-        const r = recipeById(id);
-        return `<button class="saved-row" onclick="openRecipe('${id}')">
-          ${recipeThumb(r, "saved-emoji")}
-          <span><b>${escapeHtml(r.name)}</b><small>${r.minutes} min · ${matchPercent(id)}% match</small></span><span class="chev">›</span></button>`;
-      }).join("")
-    : "";
   const pending = BACKEND.available && state.pendingFollowUp;
-  const haveCount = state.inventory.filter((i) => inventoryItem(i.id)).length;
   return `
     <div class="greeting">
-      <div><h2>Hi! What's for dinner?</h2>
-      <p class="muted">${todayName()} · ${minutesTonight()} min tonight</p></div>
+      <span class="eyebrow">${todayName()} · ${minutesTonight()} min tonight</span>
+      <h1>Tonight</h1>
     </div>
     ${pending ? `
       <button class="followup-card" onclick="openFollowUp(state.pendingFollowUp)">
-        <span class="notif-icon">🌿</span>
+        <span class="notif-icon">${icon("bell")}</span>
         <span><b>How was the ${escapeHtml(pending.recipeName || "meal")}?</b><small>Rate it and tell us what's left. It makes tomorrow's picks better.</small></span>
-        <span class="chev">›</span>
+        <span class="chev">${icon("chev")}</span>
       </button>` : ""}
-    ${BACKEND.available ? `
-      <div class="row home-actions">
-        <button class="btn ghost small" onclick="go('addGroceries')">🧾 Add groceries</button>
-        <button class="btn ghost small" onclick="go('perishables')">🥬 My groceries (${haveCount})</button>
-      </div>` : ""}
     <form class="search" onsubmit="event.preventDefault(); runSearch()">
-      <span>🔍</span>
-      <input id="searchBox" type="search" placeholder="Search recipes or ingredients" value="${escapeHtml(h.query)}">
-      <button class="btn primary small" type="submit">Search</button>
+      ${icon("search")}
+      <input id="searchBox" type="search" enterkeyhint="search" placeholder="Search recipes or ingredients" value="${escapeHtml(h.query)}">
+      ${h.query ? `<button class="btn ghost small" type="submit">Search</button>` : ""}
     </form>
+    ${useSoonStrip()}
     <div class="chips filter-chips">${chips}</div>
     <div class="list-head">
       <div><h3>${escapeHtml(h.title)}</h3>${h.subtitle ? `<p class="muted small-text">${escapeHtml(h.subtitle)}</p>` : ""}</div>
       ${h.mode !== "tonight" ? `<button class="link" onclick="backToTonight()">Back to tonight</button>` : ""}
     </div>
-    ${cards}
-    ${saved}`;
+    ${cards}`;
+};
+
+/* Short freshness for tight spaces: "Estimated: use within 1–2 days" → "1–2 days" */
+function shortFreshness(text) {
+  const t = String(text || "").replace(/^(Estimated|You said):\s*/i, "").replace(/^use within\s*/i, "");
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
+/* Home: the perishables that need using first, so the app's main promise is visible up front */
+function useSoonStrip() {
+  const order = { urgent: 0, soon: 1, week: 2, long: 3 };
+  const have = state.inventory.filter((i) => inventoryItem(i.id));
+  const soon = have.filter((i) => ["urgent", "soon"].includes(i.urgency)).sort((a, b) => order[a.urgency] - order[b.urgency]);
+  const head = `<div class="list-head"><h3 style="font-size:13.5px">${soon.length ? "Use soon" : "Your kitchen"}</h3>
+    <button class="link" onclick="go('${have.length ? "perishables" : "addGroceries"}')">${have.length ? `All ${have.length} items` : "Add groceries"}</button></div>`;
+  if (!soon.length) return `<div class="soon-wrap">${head}<span class="soon-empty">${have.length ? "Nothing is close to its date. Nice." : "No groceries yet."}</span></div>`;
+  return `<div class="soon-wrap">${head}<div class="soon-strip">${soon.map((i) => `
+    <button class="soon-item" onclick="runSearchFor('${escapeHtml(i.name).replace(/'/g, "\\'")}')"><b>${escapeHtml(i.name)}</b><span class="fresh-tag ${i.urgency}">${escapeHtml(shortFreshness(i.freshness))}</span></button>`).join("")}</div></div>`;
+}
+
+function runSearchFor(text) {
+  state.home.query = text;
+  render();
+  const box = document.getElementById("searchBox");
+  if (box) box.value = text;
+  runSearch();
+}
+
+/* ---- Saved tab: recipes saved for later and meals saved to the cookbook ---- */
+screens.saved = () => {
+  const savedIds = state.saved.filter((id) => recipeById(id));
+  const row = (id, sub) => {
+    const r = recipeById(id);
+    return `<button class="saved-row" onclick="openRecipe('${id}')">
+      ${recipeThumb(r, "saved-emoji")}
+      <span><b>${escapeHtml(r.name)}</b><small>${sub}</small></span><span class="chev">${icon("chev")}</span></button>`;
+  };
+  const cooked = (state.cookbook || []).filter((m) => m.recipeId && recipeById(m.recipeId));
+  return `
+    <h2>Saved</h2>
+    ${savedIds.length || cooked.length ? "" : `
+      <div class="empty-state"><div class="icon-hero">${icon("bookmark")}</div><h3>Nothing saved yet</h3>
+        <p class="muted">Tap Save on a recipe to keep it here for another night.</p></div>`}
+    ${savedIds.length ? `<h4 class="group-title">For later · ${savedIds.length}</h4>` + savedIds.map((id) => row(id, `${recipeById(id).minutes} min · ${matchPercent(id)}% grocery match`)).join("") : ""}
+    ${cooked.length ? `<h4 class="group-title">Your cookbook · ${cooked.length}</h4>` + cooked.map((m) => row(m.recipeId, "Cooked and saved")).join("") : ""}`;
 };
 
 /* Filter chips that match tags the real catalog actually has */
@@ -851,26 +933,26 @@ const CATALOG_CHIPS = ["30 min", "15 min", "Vegetarian", "Spicy", "Chicken", "Pa
 /* The recipe's photo when it has one (catalog recipes), otherwise its emoji on a colored square */
 function recipeThumb(r, cls) {
   return r.image
-    ? `<div class="${cls} photo" style="background-image:url('${escapeHtml(r.image)}/preview')" role="img" aria-label="${escapeHtml(r.name)}"></div>`
-    : `<div class="${cls}" style="background:${r.bg}">${r.emoji}</div>`;
+    ? `<div class="${cls} photo" style="background-image:url('${escapeHtml(r.image)}${cls === "recipe-img" ? "" : "/preview"}')" role="img" aria-label="${escapeHtml(r.name)}"></div>`
+    : `<div class="${cls}">${cuisineLabel(r)}</div>`;
 }
 
 function recipeCard(entry) {
   const r = recipeById(entry.recipeId);
   if (!r) return "";
   const saved = state.saved.includes(r.id);
-  const meta = [ratingLine(r), saved ? "❤️ Saved" : ""].filter(Boolean).join(" · ");
+  const meta = [ratingLine(r), saved ? "Saved" : ""].filter(Boolean).join(" · ");
   return `
     <div class="recipe-card ${state.home.highlight === r.id ? "updated" : ""}" onclick="openRecipe('${r.id}')">
       ${state.home.highlight === r.id ? `<span class="updated-tag">Updated for you</span>` : ""}
       ${recipeThumb(r, "recipe-img")}
       <div class="recipe-body">
         <div class="recipe-name">${escapeHtml(r.name)}</div>
-        <div class="reason">🌿 ${escapeHtml(displayReason(entry))}</div>
+        <div class="reason">${escapeHtml(displayReason(entry))}</div>
         <div class="recipe-stats">
-          <span>🥗 ${matchPercent(r.id)}% match</span>
-          <span>⏱ ${r.minutes} min</span>
-          <span>${r.difficulty}</span>
+          <span>${icon("clock", "sm")}${r.minutes} min</span>
+          <span>${icon("gauge", "sm")}${r.difficulty}</span>
+          <span>${matchPercent(r.id)}% match</span>
         </div>
         ${meta ? `<div class="predicted">${meta}</div>` : ""}
       </div>
@@ -889,16 +971,16 @@ screens.recipe = () => {
 
   return `
     ${r.image ? `<div class="recipe-hero photo" style="background-image:url('${escapeHtml(r.image)}')" role="img" aria-label="${escapeHtml(r.name)}"></div>`
-      : `<div class="recipe-hero" style="background:${r.bg}">${r.emoji}</div>`}
+      : `<div class="recipe-hero">${cuisineLabel(r)}</div>`}
     <h2>${escapeHtml(r.name)}</h2>
-    <div class="recipe-stats big">
-      <span>🥗 <b>${matchPercent(id)}%</b> grocery match</span>
-      <span>⏱ about ${r.minutes} min</span>
-      <span>👩‍🍳 ${r.difficulty} · ${r.stepCount} steps</span>
+    <div class="reason" style="margin-top:-6px">${escapeHtml(displayReason(listed || { recipeId: id, reason: r.reason }))}</div>
+    <div class="facts">
+      <div><b>${r.minutes} min</b><span>About</span></div>
+      <div><b>${escapeHtml(r.difficulty)}</b><span>${r.stepCount} steps</span></div>
+      <div><b>${matchPercent(id)}%</b><span>Grocery match</span></div>
     </div>
-    ${(r.tags || []).includes("Plan ahead") ? `<div class="notice">⏳ Needs some time ahead (marinating, chilling or rising). Check the steps before you start.</div>` : ""}
     ${ratingLine(r) ? `<div class="predicted">${ratingLine(r)}</div>` : ""}
-    <div class="reason">🌿 ${escapeHtml(displayReason(listed || { recipeId: id, reason: r.reason }))}</div>
+    ${(r.tags || []).includes("Plan ahead") ? `<div class="notice">Needs some time ahead (marinating, chilling or rising). Check the steps before you start.</div>` : ""}
     ${rv.notice ? `<div class="notice">${rv.notice}</div>` : ""}
     ${freshnessCard(id)}
 
@@ -908,8 +990,10 @@ screens.recipe = () => {
     ${(r.allergens || []).length ? `<p class="muted small-text">Allergen tags (a guide, not a guarantee; always check labels): ${escapeHtml(r.allergens.join(", "))}.</p>` : ""}
     ${r.credit ? `<p class="muted small-text credit">Recipe from <a href="https://www.themealdb.com" target="_blank" rel="noopener">${escapeHtml(r.credit)}</a>${r.sourceUrl ? ` · <a href="${escapeHtml(r.sourceUrl)}" target="_blank" rel="noopener">original</a>` : ""}${r.videoUrl ? ` · <a href="${escapeHtml(r.videoUrl)}" target="_blank" rel="noopener">video</a>` : ""}</p>` : ""}
 
-    <button class="btn primary block" onclick="cookNow()">👩‍🍳 Cook now</button>
-    <button class="btn ghost block" onclick="saveForLater()" ${isSaved ? "disabled" : ""}>${isSaved ? "❤️ Saved for later" : "🤍 Save for later"}</button>
+    <div class="btn-pair">
+      <button class="btn primary" onclick="cookNow()">Start cooking</button>
+      <button class="btn ghost" onclick="saveForLater()" ${isSaved ? "disabled" : ""}>${icon("bookmark")}${isSaved ? "Saved" : "Save"}</button>
+    </div>
 
     <div class="feedback-box">
       <h4>Not quite right?</h4>
@@ -942,18 +1026,18 @@ function freshnessCard(recipeId) {
   if (check && !state.freshnessAnswers[check.invId]) {
     return `
       <div class="question-card fresh-check" id="freshCheck">
-        <div class="q-title">🔍 Quick freshness check</div>
+        <div class="q-title">Freshness check</div>
         <p class="q-text">${check.question}</p>
         <p class="muted small-text">It's near its estimated range (${inventoryItem(check.invId).freshness.toLowerCase()}).</p>
         <div class="row">
-          <button class="btn primary" onclick="answerFreshness('${check.invId}','yes')">Yes, it's fresh</button>
+          <button class="btn ghost" onclick="answerFreshness('${check.invId}','yes')">Yes, it's fresh</button>
           <button class="btn ghost" onclick="answerFreshness('${check.invId}','no')">No</button>
         </div>
       </div>`;
   }
   const answeredHere = recipeById(recipeId).ingredients.map((i) => i.invId).filter((k) => state.freshnessAnswers[k]);
   return answeredHere.map((k) => state.freshnessAnswers[k] === "yes"
-    ? `<div class="notice ok">✓ ${escapeHtml(itemName(k))}: you checked it looks and smells fresh.</div>`
+    ? `<div class="notice ok">${escapeHtml(itemName(k))}: you checked it looks and smells fresh.</div>`
     : spoiled.includes(k) ? `<div class="notice warn">${escapeHtml(freshnessWording(k).spoiledMessage.replace(" Try a swap:", ""))} Swap it below.</div>` : "").join("");
 }
 
@@ -962,7 +1046,7 @@ function ingredientRow(recipeId, ing) {
   let status;
   if (ing.leftOut) status = `<span class="ing-status out">Left out</span>`;
   else if (ing.pantry) status = `<span class="ing-status pantry">${ing.swappedFrom ? "Pantry (canned)" : "Pantry"}</span>`;
-  else if (have) status = `<span class="ing-status have">✓ Have it</span>`;
+  else if (have) status = `<span class="ing-status have">Have it</span>`;
   else if (ing.swappedFrom && !ing.markedMissing) status = `<span class="ing-status buy">Not in your groceries</span>`;
   else if (ing.invId && state.freshnessAnswers[ing.invId] === "no") status = `<span class="ing-status missing">Spoiled</span>`;
   else status = `<span class="ing-status missing">${ing.optional ? "Missing · optional" : "Missing"}</span>`;
@@ -978,7 +1062,7 @@ function ingredientRow(recipeId, ing) {
         </div>
         <div class="ing-actions">
           <button class="mini ${ing.markedMissing ? "on" : ""}" onclick="markMissing('${ing.key}')">Missing</button>
-          <button class="mini" onclick="openSwap('${ing.key}')">Swap</button>
+          <button class="mini" onclick="openSwap('${ing.key}')">${icon("swap", "sm")} Swap</button>
         </div>
       </div>
       ${panel}
@@ -1017,7 +1101,7 @@ screens.cook = () => {
   const last = c.step === total - 1;
   return `
     <div class="cook-head">
-      <div class="cook-title">${r.emoji} ${escapeHtml(r.name)}</div>
+      <div class="cook-title">${escapeHtml(r.name)}</div>
       <div class="setup-progress"><span>Step ${c.step + 1} of ${total}</span>
         <div class="bar"><div style="width:${((c.step + 1) / total) * 100}%"></div></div></div>
     </div>
@@ -1026,10 +1110,10 @@ screens.cook = () => {
       <div class="step-num">${c.step + 1}</div>
       <p class="step-text">${stepText(c.recipeId, r.steps[c.step])}</p>
     </div>
-    ${c.issueOpen ? issueSheet() : `<button class="btn issue block" onclick="openIssue()">⚠️ Ingredient issue?</button>`}
+    ${c.issueOpen ? issueSheet() : `<button class="btn issue block" onclick="openIssue()">${icon("alert", "sm")}Problem with an ingredient?</button>`}
     <div class="row cook-nav">
-      <button class="btn ghost" onclick="cookBack()" ${c.step === 0 ? "disabled" : ""}>← Back</button>
-      <button class="btn primary" onclick="${last ? "cookDone()" : "cookNext()"}">${last ? "Done ✓" : "Next →"}</button>
+      <button class="btn ghost" onclick="cookBack()" ${c.step === 0 ? "disabled" : ""}>Back</button>
+      <button class="btn primary" onclick="${last ? "cookDone()" : "cookNext()"}">${last ? "Done" : "Next step"}</button>
     </div>
     <details class="ing-summary"><summary>Ingredients for this recipe</summary>
       <ul>${currentIngredients(c.recipeId).map((i) => `<li class="${i.leftOut ? "struck" : ""}">${escapeHtml(i.name)} · ${escapeHtml(i.qty)}${i.swappedFrom ? ` <span class="muted">(instead of ${escapeHtml(i.swappedFrom.toLowerCase())})</span>` : ""}${i.leftOut ? " (left out)" : ""}</li>`).join("")}</ul>
@@ -1069,7 +1153,7 @@ function issueSheet() {
   if (!c.issueKey) {
     return `
       <div class="question-card issue-sheet">
-        <div class="q-title">⚠️ Which ingredient?</div>
+        <div class="q-title">Which ingredient?</div>
         <div class="chips">${ings.map((i) => chip(i.name, false, `pickIssueIngredient('${i.key}')`)).join("")}</div>
         <button class="link" onclick="closeIssue()">Cancel</button>
       </div>`;
@@ -1077,7 +1161,7 @@ function issueSheet() {
   const ing = ings.find((i) => i.key === c.issueKey);
   return `
     <div class="question-card issue-sheet">
-      <div class="q-title">⚠️ What happened to the ${escapeHtml(ing.name.toLowerCase())}?</div>
+      <div class="q-title">What happened to the ${escapeHtml(ing.name.toLowerCase())}?</div>
       <div class="row">
         <button class="btn ghost" onclick="reportIssue('dontHave')">Don't have it</button>
         <button class="btn ghost" onclick="reportIssue('wentBad')">Went bad, threw it out</button>
@@ -1097,19 +1181,19 @@ screens.wrapUp = () => {
     : w.nothingUrgent;
   const swaps = currentIngredients(c.recipeId).filter((i) => i.swappedFrom);
   return `
-    <div class="done-hero"><div class="done-check">✓</div><h1>${w.title}</h1></div>
-    <div class="used-card">♻️ ${used}</div>
+    <div class="done-hero"><div class="done-check">${icon("check")}</div><h1>${w.title}</h1></div>
+    <div class="used-card">${used}</div>
     ${c.wentBad.length ? `<div class="notice warn">${escapeHtml((c.lastIssueLeftOut ? w.spoiledNoteLeftOut : w.spoiledNote).replace("{items}", list(c.wentBad)))}</div>` : ""}
-    <div class="meal-photo" style="background:${r.bg}">
-      <span>${r.emoji}</span>
-      ${c.photo ? `<div class="photo-caption">📸 ${w.photoAdded}</div>` : ""}
+    <div class="meal-photo ${r.image ? "photo" : ""}" ${r.image ? `style="background-image:url('${escapeHtml(r.image)}')"` : ""}>
+      ${r.image ? "" : cuisineLabel(r)}
+      ${c.photo ? `<div class="photo-caption">${icon("camera", "sm")} ${w.photoAdded}</div>` : ""}
     </div>
     <div class="meal-name">${escapeHtml(r.name)}${swaps.length ? `<small>With your changes: ${swaps.map((i) => i.leftOut ? `no ${escapeHtml(i.swappedFrom.toLowerCase())}` : `${escapeHtml(i.name.toLowerCase())} instead of ${escapeHtml(i.swappedFrom.toLowerCase())}`).join("; ")}</small>` : ""}</div>
     <div class="row">
-      <button class="btn ${c.photo ? "soft" : "ghost"}" onclick="addPhoto()" ${c.photo ? "disabled" : ""}>📷 ${c.photo ? "Photo added" : w.photoButton}</button>
-      <button class="btn ${c.saved ? "soft" : "primary"}" onclick="saveToCookbook()" ${c.saved ? "disabled" : ""}>📖 ${c.saved ? "Saved" : w.cookbookButton}</button>
+      <button class="btn ${c.photo ? "soft" : "ghost"}" onclick="addPhoto()" ${c.photo ? "disabled" : ""}>${icon("camera")}${c.photo ? "Photo added" : w.photoButton}</button>
+      <button class="btn ${c.saved ? "soft" : "primary"}" onclick="saveToCookbook()" ${c.saved ? "disabled" : ""}>${icon("book")}${c.saved ? "Saved" : w.cookbookButton}</button>
     </div>
-    ${c.saved ? `<div class="notice ok">✓ ${w.cookbookSaved}</div>` : ""}
+    ${c.saved ? `<div class="notice ok">${w.cookbookSaved}</div>` : ""}
     <div class="feedback-box">
       <h4>${w.processQuestion}</h4>
       <div class="chips">${w.processPrompts.map((p, n) => chip(p, c.process.includes(p), `toggleProcess(${n})`)).join("")}</div>
@@ -1520,8 +1604,8 @@ function chooseSwap(key, index) {
   recipeMods()[key] = { status: "swapped", sub };
   state.review.swapFor = null;
   state.review.notice = sub.leftOut
-    ? `✏️ Recipe updated: leaving out the ${ing.name.toLowerCase()}. Steps will reflect this.`
-    : `✏️ Recipe updated to use ${sub.name.toLowerCase()} instead of ${ing.name.toLowerCase()}. Steps will reflect this.`;
+    ? `Recipe updated: leaving out the ${ing.name.toLowerCase()}. Steps will reflect this.`
+    : `Recipe updated to use ${sub.name.toLowerCase()} instead of ${ing.name.toLowerCase()}. Steps will reflect this.`;
   log("Recipe", `Swapped ${ing.name} → ${sub.name} in “${recipeById(state.currentRecipe).name}” (grocery match ${before}% → ${matchPercent(state.currentRecipe)}%)`);
   render();
 }
@@ -1749,7 +1833,7 @@ function reportIssue(type) {
   }
   c.lastIssueLeftOut = !!(sub.leftOut || sub.name === "Leave it out");
   log("AI", `Adapted recipe: ${message} Remaining steps updated.`);
-  c.notice = `✏️ ${escapeHtml(message)} Remaining steps are updated.`;
+  c.notice = `${escapeHtml(message)} Remaining steps are updated.`;
   c.issueOpen = false;
   c.issueKey = null;
   render();
@@ -1841,14 +1925,14 @@ screens.later = () => {
   const L = SIM.later;
   if (BACKEND.available) {
     return `
-      <div class="later-hero"><div class="welcome-art">🌙</div><h2>${L.title}</h2>
+      <div class="later-hero"><div class="icon-hero">${icon("moon")}</div><h2>${L.title}</h2>
         <p class="muted center">Next time you open FridgeFit (from tomorrow), we'll ask how it went and what's left in your fridge.</p></div>
       <button class="btn primary block" onclick="keepCooking()">Back to recipes</button>
       <button class="btn ghost block" onclick="openFollowUp()">Tell us how it went now</button>`;
   }
   return `
-    <div class="later-hero"><div class="welcome-art">🌙</div><h2>${L.title}</h2><p class="muted center">${L.body}</p></div>
-    <button class="btn primary block" onclick="nextDay()">⏭ ${L.nextDayButton}</button>
+    <div class="later-hero"><div class="icon-hero">${icon("moon")}</div><h2>${L.title}</h2><p class="muted center">${L.body}</p></div>
+    <button class="btn primary block" onclick="nextDay()">${L.nextDayButton}</button>
     <p class="muted center small-text">Tap to simulate tomorrow morning.</p>`;
 };
 
@@ -1858,7 +1942,7 @@ screens.notification = () => {
   return `
     <div class="later-hero"><p class="muted center">${L.notificationTime}</p></div>
     <button class="notification" onclick="openFollowUp()">
-      <span class="notif-icon">🌿</span>
+      <span class="notif-icon">${icon("leaf")}</span>
       <span><b>${L.notificationApp}</b><small>${escapeHtml(L.notificationText.replace("{recipe}", r.name))}</small></span>
     </button>
     <p class="muted center small-text">Tap the notification to open it.</p>`;
@@ -1870,7 +1954,7 @@ function followUpItems() {
   const meal = state.follow.meal;
   const usedIds = meal.usedIds || [];
   const used = meal.usedItems && meal.usedItems.length
-    ? meal.usedItems.map((u) => state.inventory.find((i) => i.id === u.id) || { ...u, emoji: u.emoji || "🍽️", fromMeal: true })
+    ? meal.usedItems.map((u) => state.inventory.find((i) => i.id === u.id) || { ...u, fromMeal: true })
     : state.inventory.filter((i) => usedIds.includes(i.id) || (meal.wentBadIds || []).includes(i.id));
   const usedSet = new Set(used.map((i) => i.id));
   const candidates = state.inventory.filter((i) => !usedSet.has(i.id) && !["used", "spoiled", "missing"].includes(i.status));
@@ -1887,10 +1971,10 @@ screens.followUp = () => {
   const faces = F.tasteOptions.map((o, n) => `
     <button class="face ${f.taste === n ? "on" : ""}" onclick="pickTaste(${n})"><span>${o.face}</span><small>${o.label}</small></button>`).join("");
   const usedRows = items.used.map((i) => `
-    <div class="fu-row"><div class="fu-name">${i.emoji} ${escapeHtml(i.name)}</div>
+    <div class="fu-row"><div class="fu-name">${escapeHtml(i.name)}</div>
       <div class="chips">${F.ingredientOptions.map((o) => chip(o, f.ingredients[i.id] === o, `answerIngredient('${i.id}', '${o}')`, "small")).join("")}</div></div>`).join("");
   const stillRows = items.still.map((i) => `
-    <div class="fu-row"><div class="fu-name">${i.emoji} ${escapeHtml(i.name)} <span class="qty">· ${escapeHtml(i.freshness.toLowerCase())}</span></div>
+    <div class="fu-row"><div class="fu-name">${escapeHtml(i.name)} <span class="qty">· ${escapeHtml(i.freshness.toLowerCase())}</span></div>
       <div class="chips">${F.stillHaveOptions.map((o) => chip(o, f.still[i.id] === o, `answerStill('${i.id}', '${o.replace(/'/g, "\\'")}')`, "small")).join("")}</div></div>`).join("");
   return `
     <h2>${F.title}</h2>
@@ -1911,16 +1995,16 @@ screens.progress = () => {
   const n = state.progress;
   const live = BACKEND.available && state.history;
   const labels = { ...P.labels, mealsCookedAtHome: live ? "Meals cooked with FridgeFit" : P.labels.mealsCookedAtHome, itemsThrownOut: "Items that went bad before you could use them" };
-  const icons = { ...P.icons, itemsThrownOut: "🗑️" };
+  const icons = { itemsUsedBeforeBad: icon("leaf"), mealsCookedAtHome: icon("utensils"), averageRating: icon("sparkle"), itemsThrownOut: icon("trash") };
   const keys = live ? ["itemsUsedBeforeBad", "mealsCookedAtHome", "itemsThrownOut", "averageRating"] : ["itemsUsedBeforeBad", "mealsCookedAtHome", "averageRating"];
   const rows = keys.map((k) => `
     <div class="progress-tile"><span class="progress-icon">${icons[k]}</span>
-      <div><div class="progress-num">${escapeHtml(String(n[k]))}</div><div class="progress-label">${labels[k]}</div></div>${k === "itemsThrownOut" ? "" : `<span class="progress-check">✓</span>`}</div>`).join("");
+      <div><div class="progress-num">${escapeHtml(String(n[k]))}</div><div class="progress-label">${labels[k]}</div></div>${k === "itemsThrownOut" ? "" : `<span class="progress-check">${icon("check")}</span>`}</div>`).join("");
   return `
     <div class="done-hero"><h1>${P.title}</h1><p class="muted">${live ? "Counted from your own meals and groceries" : P.subtitle}</p></div>
     ${rows}
     ${live ? "" : `<p class="muted center small-text">${P.simulatedNote}</p>`}
-    <div class="note-card">🌱 ${P.encouragement}</div>
+    <div class="note-card">${icon("leaf")}<span>${P.encouragement}</span></div>
     <button class="btn primary block" onclick="keepCooking()">${P.keepCookingButton}</button>`;
 };
 
@@ -2091,17 +2175,40 @@ function renderAppBar() {
   // After setup, the grocery and taste screens are reached from home, so "back" goes home
   const done = state.setupDone;
   const back = { quizPrefs: done ? "home" : null, quizTaste: "quizPrefs", addGroceries: done ? "home" : "quizTaste", receipt: "addGroceries", fridgePhoto: "addGroceries", receiptPhoto: "addGroceries", email: "addGroceries", pasteReceipt: "addGroceries", gmailRequest: "addGroceries", forward: "addGroceries", outlook: "addGroceries", scanReview: "addGroceries", perishables: done ? "home" : state.receiptStage === "scanned" ? "receipt" : "addGroceries", recipe: "home", progress: "home" }[state.screen];
-  document.getElementById("appbar").innerHTML = `
-    ${back ? `<button class="back" onclick="go('${back}')" aria-label="Back">‹</button>` : `<span class="back-spacer"></span>`}
-    <div class="brand"><span class="leaf">🌿</span>FridgeFit</div>
+  const tabs = tabList();
+  const onTab = tabs.some((t) => t.screen === state.screen);
+  document.getElementById("appbar").innerHTML = onTab
+    ? `<div class="brand">${BRAND}</div><span class="appbar-note"></span>`
+    : `
+    ${back ? `<button class="back" onclick="go('${back}')" aria-label="Back">${icon("back")}</button>` : `<span class="back-spacer"></span>`}
+    <div class="brand">${BRAND}</div>
     ${setupScreens.includes(state.screen) || typeof accountButton !== "function"
       ? `<span class="appbar-note">${setupScreens.includes(state.screen) && !done ? "Setup" : ""}</span>`
       : accountButton()}`;
+  const bar = document.getElementById("tabbar");
+  bar.classList.toggle("show", onTab);
+  bar.innerHTML = onTab ? tabs.map((t) => `
+    <button class="tab ${t.screen === state.screen ? "on" : ""}" onclick="${t.onclick}" ${t.screen === state.screen ? 'aria-current="page"' : ""}>${icon(t.icon)}${t.label}</button>`).join("") : "";
+}
+
+/* Bottom tabs, once setup is done. Account only for signed-in (non-local) users. */
+function tabList() {
+  if (!state.setupDone) return [];
+  const tabs = [
+    { screen: "home", label: "Tonight", icon: "home", onclick: "state.screen === 'home' ? backToTonight() : go('home')" },
+    { screen: "perishables", label: "Kitchen", icon: "fridge", onclick: "go('perishables')" },
+    { screen: "saved", label: "Saved", icon: "bookmark", onclick: "go('saved')" },
+  ];
+  if (BACKEND.signedIn && !(BACKEND.user && BACKEND.user.local) && typeof openAccount === "function") {
+    tabs.push({ screen: "account", label: "Account", icon: "user", onclick: "openAccount()" });
+  }
+  return tabs;
 }
 
 function render(opts = {}) {
   const screenEl = document.getElementById("screen");
   const keepScroll = opts.scrollTop ? 0 : screenEl.scrollTop;   // keep place when tapping chips
+  document.querySelector(".phone").classList.toggle("dark", state.screen === "cook");
   renderAppBar();
   screenEl.innerHTML = `<div class="screen-inner">${screens[state.screen]()}</div>`;
   screenEl.scrollTop = keepScroll;

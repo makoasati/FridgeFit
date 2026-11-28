@@ -75,7 +75,7 @@ screens.pasteReceipt = () => {
     <p class="small-text muted">Only the text you paste is read. It isn't stored.</p>
     ${reading
       ? `<div class="loading-card"><div class="spinner"></div><span>Reading your receipt…</span></div>`
-      : `<button class="btn primary block" onclick="readPastedReceipt()">🔍 Find my groceries</button>`}
+      : `<button class="btn primary block" onclick="readPastedReceipt()">Find my groceries</button>`}
     ${reading ? "" : backLink()}`;
 };
 
@@ -143,10 +143,10 @@ function resizeImage(file, maxSide = 1568) {
 // Two buttons: one opens the camera on a phone, the other lets you pick an existing photo
 function photoButtons(primary) {
   return `
-    <label class="btn ${primary ? "primary" : "ghost"} block photo-pick">📷 Take a photo
+    <label class="btn ${primary ? "primary" : "ghost"} block photo-pick">${icon("camera")}Take a photo
       <input type="file" accept="image/*" capture="environment" onchange="pickScanPhoto(this)" hidden>
     </label>
-    <label class="btn ghost block photo-pick">🖼 Upload a photo
+    <label class="btn ghost block photo-pick">${icon("image")}Upload a photo
       <input type="file" accept="image/*" onchange="pickScanPhoto(this)" hidden>
     </label>`;
 }
@@ -170,7 +170,7 @@ function photoScreen({ title, intro, notes, tips, findLabel, readingText, altLin
     ${setupProgress(4)}
     <h2>${title}</h2>
     <p class="muted">${intro}</p>
-    <div class="expect-card">${notes.map(([icon, head, text]) => `<div class="expect-row"><span class="expect-icon">${icon}</span><div><b>${head}</b><span>${text}</span></div></div>`).join("")}</div>
+    <div class="expect-card">${notes.map(([icon, head, text]) => `<div class="expect-row"><span class="expect-icon">${window.icon(icon)}</span><div><b>${head}</b><span>${text}</span></div></div>`).join("")}</div>
     <ul class="photo-tips">${tips.map((t) => `<li>${t}</li>`).join("")}</ul>
     ${s.dataUrl ? `<div class="photo-preview ${s.stage === "reading" ? "reading" : ""}"><img src="${s.dataUrl}" alt="Your photo">
       ${s.stage === "reading" ? `<div class="scan-overlay"><div class="spinner"></div>${readingText}</div>` : ""}</div>` : ""}
@@ -188,11 +188,11 @@ screens.receiptPhoto = () => photoScreen({
   title: "Snap or upload a receipt",
   intro: "We'll read every line and keep the perishables. If a line is too abbreviated to tell, we'll ask you.",
   notes: [
-    ["🧾", "Pantry staples aren't tracked.", "Rice, oil, spices and other shelf-stable food are assumed to be on hand."],
-    ["⏳", "Freshness is an estimate.", "We count from the purchase date and show a range, never an exact date."],
+    ["jar", "Pantry staples aren't tracked.", "Rice, oil, spices and other shelf-stable food are assumed to be on hand."],
+    ["hourglass", "Freshness is an estimate.", "We count from the purchase date and show a range, never an exact date."],
   ],
   tips: ["Lay the receipt flat in good light.", "Get the whole receipt in the frame, top to bottom.", "A long receipt is fine as one photo."],
-  findLabel: "🔍 Read my receipt",
+  findLabel: "Read my receipt",
   readingText: "Reading your receipt…",
   altLink: `${backLink()}<button class="link" onclick="go('receipt')">Try the sample receipt instead</button>`,
 });
@@ -201,11 +201,11 @@ screens.fridgePhoto = () => photoScreen({
   title: "Snap your fridge or pantry",
   intro: "We'll list the perishables we can see and mark anything we can't tell with a ?, so you can tell us what it is.",
   notes: [
-    ["📷", "We only see what's in the photo.", "Food behind other things or in closed drawers won't show up, so add it on the next screen."],
-    ["⏳", "Freshness from a photo is a rough guess.", "It's always shown as a range, never an exact date."],
+    ["camera", "We only see what's in the photo.", "Food behind other things or in closed drawers won't show up, so add it on the next screen."],
+    ["hourglass", "Freshness from a photo is a rough guess.", "It's always shown as a range, never an exact date."],
   ],
   tips: ["Open the door wide and use good light.", "Get as many shelves in the frame as you can.", "Labels facing you help."],
-  findLabel: "🔍 Find my food",
+  findLabel: "Find my food",
   readingText: "Looking at your photo…",
   altLink: backLink(),
 });
@@ -262,22 +262,22 @@ screens.email = () => {
   if (!g.configured) {
     body = `
       <div class="notice warn">Gmail isn't set up on this laptop yet. It needs a Google sign-in key in the <code>.env</code> file. The README explains how, under "Connect Gmail".</div>
-      <button class="btn primary block" onclick="snapReceipt()">🧾 Snap a receipt instead</button>`;
+      <button class="btn primary block" onclick="snapReceipt()">${icon("receipt")}Snap a receipt instead</button>`;
   } else if (!g.connected) {
     body = `
       <div class="expect-card">
-        <div class="expect-row"><span class="expect-icon">🔒</span><div><b>Read-only.</b><span>FridgeFit can read your email but can't send, delete or change anything. You can disconnect any time.</span></div></div>
-        <div class="expect-row"><span class="expect-icon">🧾</span><div><b>Only grocery receipts and orders.</b><span>We search the last 3 weeks for receipts and orders from grocery stores and delivery apps, and read only those.</span></div></div>
-        <div class="expect-row"><span class="expect-icon">🤖</span><div><b>Read by AI, then forgotten.</b><span>Matching emails are sent to our AI provider (Anthropic) to pick out the food. We don't store the email text, use it for ads, sell it, or use it to train AI models.</span></div></div>
+        <div class="expect-row"><span class="expect-icon">${icon("lock")}</span><div><b>Read-only.</b><span>FridgeFit can read your email but can't send, delete or change anything. You can disconnect any time.</span></div></div>
+        <div class="expect-row"><span class="expect-icon">${icon("receipt")}</span><div><b>Only grocery receipts and orders.</b><span>We search the last 3 weeks for receipts and orders from grocery stores and delivery apps, and read only those.</span></div></div>
+        <div class="expect-row"><span class="expect-icon">${icon("sparkle")}</span><div><b>Read by AI, then forgotten.</b><span>Matching emails are sent to our AI provider (Anthropic) to pick out the food. We don't store the email text, use it for ads, sell it, or use it to train AI models.</span></div></div>
       </div>
       <p class="small-text muted">FridgeFit's use of information received from Google APIs will adhere to the Google API Services User Data Policy, including the Limited Use requirements. <a href="/privacy.html" target="_blank" rel="noopener">Privacy policy</a></p>
       <button class="btn primary block" onclick="connectGmail()">Connect Gmail</button>`;
   } else {
     body = `
-      <div class="notice ok">✓ Connected as ${escapeHtml(g.email)}</div>
+      <div class="notice ok">Connected as ${escapeHtml(g.email)}</div>
       ${s.stage === "reading"
         ? `<div class="loading-card"><div class="spinner"></div><span>Looking for grocery receipts and reading them…</span></div>`
-        : `<button class="btn primary block" onclick="scanGmail()">🔍 Find my grocery receipts</button>`}
+        : `<button class="btn primary block" onclick="scanGmail()">Find my grocery receipts</button>`}
       <button class="link" onclick="disconnectGmail()">Disconnect Gmail</button>`;
   }
   return `
@@ -338,9 +338,9 @@ function newQuestion(id, detail, guesses, extra = {}) {
 const findQuestion = (id) => state.scan && state.scan.questions.find((q) => q.id === id);
 
 function questionCard(q, number) {
-  const badge = number ? `<span class="q-badge">? ${number}</span>` : "❓";
+  const badge = number ? `<span class="q-badge">? ${number}</span>` : "";
   if (q.status === "answered") {
-    return `<div class="q-done">${number ? `<span class="q-badge done">✓ ${number}</span>` : "✓"} ${escapeHtml(q.detail)}: <b>${escapeHtml(q.answer)}</b>, ${ADD_WHEN[q.when].label.toLowerCase()} <button class="link" onclick="reopenQuestion('${q.id}')">Change</button></div>`;
+    return `<div class="q-done">${number ? `<span class="q-badge done">${icon("check", "sm")} ${number}</span>` : icon("check", "sm")} ${escapeHtml(q.detail)}: <b>${escapeHtml(q.answer)}</b>, ${ADD_WHEN[q.when].label.toLowerCase()} <button class="link" onclick="reopenQuestion('${q.id}')">Change</button></div>`;
   }
   if (q.status === "skipped") {
     return `<div class="q-done muted">${number ? `<span class="q-badge done">${number}</span>` : ""} ${escapeHtml(q.detail)}: skipped <button class="link" onclick="reopenQuestion('${q.id}')">Change</button></div>`;
@@ -352,7 +352,7 @@ function questionCard(q, number) {
       ${q.guesses.length ? `<div class="chips">${q.guesses.map((g, i) => chip(g, q.draft === g, `pickGuess('${q.id}', ${i})`)).join("")}</div>` : ""}
       <div class="answer-row">
         <input id="qa-${q.id}" value="${escapeHtml(q.draft)}" placeholder="Type or say what it is" oninput="draftAnswer('${q.id}', this.value)">
-        <button class="mic ${state.listening === q.id ? "on" : ""}" onclick="listen('${q.id}')" title="Say what it is" aria-label="Say what it is">🎤</button>
+        <button class="mic ${state.listening === q.id ? "on" : ""}" onclick="listen('${q.id}')" title="Say what it is" aria-label="Say what it is">${icon("mic")}</button>
       </div>
       ${state.listening === q.id ? `<p class="small-text listening">Listening… say what it is.</p>` : ""}
       <span class="small-text muted">When does it need using?</span>
@@ -385,7 +385,7 @@ function answerQuestion(id) {
   const q = findQuestion(id);
   const input = document.getElementById(`qa-${id}`);
   const answer = ((input && input.value) || q.draft).trim();
-  if (!answer) return toast("Tap a guess, type it, or tap 🎤 and say it.");
+  if (!answer) return toast("Tap a guess, type it, or tap the microphone and say it.");
   Object.assign(q, { status: "answered", answer: capitalize(answer), draft: answer });
   log("Feedback", `Answered "${q.detail}": ${answer} (needs using ${ADD_WHEN[q.when].label.toLowerCase()})`);
   render();
@@ -453,7 +453,7 @@ function photoWithMarkers(s) {
 
 function receiptView(r) {
   const note = (l) => ({
-    perishable: `<span class="rnote ok">✓ ${escapeHtml(l.name)}</span>`,
+    perishable: `<span class="rnote ok">${escapeHtml(l.name)}</span>`,
     pantry: `<span class="rnote pantry">Pantry, not tracked</span>`,
     nonfood: `<span class="rnote pantry">Not food</span>`,
     unclear: `<span class="rnote unclear">? Asking you below</span>`,
@@ -680,12 +680,11 @@ function commitScan() {
 function photoSummary() {
   const s = state.scanSummary;
   if (!s) return "";
-  const icon = { receipt: "🧾", photo: "📷", email: "📧", paste: "📋", forward: "📨", outlook: "📬" }[s.source];
-  const parts = [`Your ${SOURCE_LABEL[s.source]} had ${s.found} perishable${s.found === 1 ? "" : "s"}`];
+    const parts = [`Your ${SOURCE_LABEL[s.source]} had ${s.found} perishable${s.found === 1 ? "" : "s"}`];
   if (s.answered) parts.push(`plus ${s.answered} you told us about`);
   const tail = [s.added && `${s.added} added to your list`, s.already && `${s.already} already on your list`].filter(Boolean).join(", ");
   const left = s.unanswered ? ` ${s.unanswered} question${s.unanswered === 1 ? " was" : "s were"} skipped. You can add ${s.unanswered === 1 ? "it" : "them"} by hand when you review your list.` : "";
-  return `<div class="notice">${icon} ${parts.join(", ")}${tail ? `: ${tail}` : ""}.${left}</div>`;
+  return `<div class="notice">${parts.join(", ")}${tail ? `: ${tail}` : ""}.${left}</div>`;
 }
 
 /* ------------------------- Gmail beta: asking for access ------------------------- */
@@ -699,7 +698,7 @@ function gmailRequestCard() {
   const requested = r && r.status === "requested";
   return `
   <button class="option-card ${requested ? "is-done" : ""}" onclick="${requested ? "toast('Your request is in. Gmail appears here once it’s approved.')" : "go('gmailRequest')"}">
-    <span class="option-icon">📧</span>
+    <span class="option-icon">${icon("mail")}</span>
     <span><b>${requested ? "Gmail access requested" : "Scan Gmail (beta)"}</b>
       <small>${requested ? `For ${escapeHtml(r.gmailAddress)}. Until then, forward receipts instead.` : (typeof FORWARD !== "undefined" && FORWARD.available ? "Small beta. Forwarding from Gmail works now, no approval." : "Read-only, grocery receipts only. Ask to join the small beta.")}</small></span>
     <span class="badge light">${requested ? "Pending" : "Beta"}</span>
@@ -713,8 +712,8 @@ screens.gmailRequest = () => {
     <h2>Join the Gmail beta</h2>
     <p class="muted">FridgeFit can read grocery receipts and orders straight from Gmail. Google limits this to a small group of testers while the app waits for Google's review, so we turn it on for people one by one.</p>
     <div class="expect-card">
-      <div class="expect-row"><span class="expect-icon">🔒</span><div><b>Read-only.</b><span>We can't send, delete or change anything. You can disconnect any time.</span></div></div>
-      <div class="expect-row"><span class="expect-icon">🧾</span><div><b>Only grocery receipts.</b><span>We search the last 3 weeks for grocery receipts and orders, and read only those.</span></div></div>
+      <div class="expect-row"><span class="expect-icon">${icon("lock")}</span><div><b>Read-only.</b><span>We can't send, delete or change anything. You can disconnect any time.</span></div></div>
+      <div class="expect-row"><span class="expect-icon">${icon("receipt")}</span><div><b>Only grocery receipts.</b><span>We search the last 3 weeks for grocery receipts and orders, and read only those.</span></div></div>
     </div>
     <label class="field-label" for="gmailAddress">Which Gmail address should we scan?</label>
     <input id="gmailAddress" class="text-input" type="email" inputmode="email" autocomplete="email" placeholder="you@gmail.com" value="${escapeHtml(s.address || email)}">
@@ -722,7 +721,7 @@ screens.gmailRequest = () => {
     <button class="btn primary block" onclick="sendGmailRequest()" ${s.busy ? "disabled" : ""}>${s.busy ? "Sending…" : "Request access"}</button>
     <p class="small-text muted">It usually takes a day or two. Until then, paste receipt emails or snap a receipt.</p>
     ${typeof FORWARD !== "undefined" && FORWARD.available ? `
-      <div class="note-card">⚡ <b>Don't want to wait?</b> Set Gmail to forward your grocery receipts to FridgeFit automatically. It takes 2 minutes and needs no approval.
+      <div class="note-card" style="flex-direction:column"><span><b>Don't want to wait?</b> Set Gmail to forward your grocery receipts to FridgeFit automatically. It takes 2 minutes and needs no approval.</span>
         <button class="btn ghost block" onclick="openForward(true)">Forward from Gmail instead</button></div>` : ""}
     <button class="link" onclick="go('addGroceries')">Back</button>`;
 };

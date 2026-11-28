@@ -31,14 +31,14 @@ window.SIM = {
 
   /* 8 example recipes for the Yes / No taste check (emoji tiles) */
   exampleRecipes: [
-    { id: "ex1", name: "Shakshuka",              emoji: "🍳", cuisine: "Mediterranean",  bg: "#fde8d7" },
-    { id: "ex2", name: "Chicken tikka masala",   emoji: "🍛", cuisine: "Indian",         bg: "#fff1c9" },
-    { id: "ex3", name: "Chicken tacos",          emoji: "🌮", cuisine: "Mexican",        bg: "#e3f2d9" },
-    { id: "ex4", name: "Greek salad",            emoji: "🥗", cuisine: "Mediterranean",  bg: "#dff0ea" },
-    { id: "ex5", name: "Spaghetti pomodoro",     emoji: "🍝", cuisine: "Italian",        bg: "#fbe1e1" },
-    { id: "ex6", name: "Veggie stir-fry noodles",emoji: "🍜", cuisine: "Asian",          bg: "#e6eefc" },
-    { id: "ex7", name: "Falafel wrap",           emoji: "🥙", cuisine: "Middle Eastern", bg: "#f3e8fb" },
-    { id: "ex8", name: "Cheeseburger",           emoji: "🍔", cuisine: "American",       bg: "#f6ecdc" },
+    { id: "ex1", name: "Shakshuka",              emoji: "🍳", cuisine: "Mediterranean",  bg: "#fde8d7", image: "https://www.themealdb.com/images/media/meals/g373701551450225.jpg" },
+    { id: "ex2", name: "Chicken tikka masala",   emoji: "🍛", cuisine: "Indian",         bg: "#fff1c9", image: "https://www.themealdb.com/images/media/meals/wyxwsp1486979827.jpg" },
+    { id: "ex3", name: "Chicken tacos",          emoji: "🌮", cuisine: "Mexican",        bg: "#e3f2d9", image: "https://www.themealdb.com/images/media/meals/ypxvwv1505333929.jpg" },
+    { id: "ex4", name: "Greek salad",            emoji: "🥗", cuisine: "Mediterranean",  bg: "#dff0ea", image: "https://www.themealdb.com/images/media/meals/k29viq1585565980.jpg" },
+    { id: "ex5", name: "Spaghetti pomodoro",     emoji: "🍝", cuisine: "Italian",        bg: "#fbe1e1", image: "https://www.themealdb.com/images/media/meals/sutysw1468247559.jpg" },
+    { id: "ex6", name: "Veggie stir-fry noodles",emoji: "🍜", cuisine: "Asian",          bg: "#e6eefc", image: "https://www.themealdb.com/images/media/meals/2wx8cm1763373419.jpg" },
+    { id: "ex7", name: "Falafel wrap",           emoji: "🥙", cuisine: "Middle Eastern", bg: "#f3e8fb", image: "https://www.themealdb.com/images/media/meals/ae6clc1760524712.jpg" },
+    { id: "ex8", name: "Cheeseburger",           emoji: "🍔", cuisine: "American",       bg: "#f6ecdc", image: "https://www.themealdb.com/images/media/meals/44bzep1761848278.jpg" },
   ],
 
   /* ---------- Step 1: adding groceries ---------- */
