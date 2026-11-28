@@ -283,3 +283,83 @@ export async function readReceipt(source, config) {
   result.problem = String(out.problem || "");
   return result;
 }
+
+/* ------------------------- 4. recipe import (one-off) ------------------------- */
+// Used only by scripts/import-mealdb.js --enrich, never by the live app. Claude tidies each imported
+// recipe: clear numbered steps, a realistic total time, difficulty, servings, and allergen and pantry
+// flags. The import keeps every allergen the keyword rules found, whatever Claude says.
+
+export const ENRICH_PROMPT = `You tidy up recipes imported into FridgeFit, a cooking app for busy people. For each recipe you get its name, ingredients (with an index) and the original method text. Return one entry per recipe with the enrich_recipes tool:
+- steps: the method rewritten as clear, numbered-style steps (no numbers in the text), one action or two closely linked actions per step, keeping every quantity, temperature and time from the original. Don't add steps or ingredients that aren't in the original. 3 to 14 steps.
+- totalMinutes: realistic total time from starting prep to eating, including marinating or resting if the method needs it.
+- difficulty: Easy, Medium or Hard for a home cook.
+- servings: how many people it feeds, as a whole number (your best estimate if the original doesn't say).
+- allergens: every allergen in the recipe from this list: Celery, Coconut, Corn, Dairy, Eggs, Fish, Gluten, Mustard, Peanuts, Sesame, Shellfish, Soy, Sulfites, Tree nuts. Be conservative: include an allergen whenever an ingredient usually contains it (for example Worcestershire sauce → Fish, soy sauce → Gluten and Soy, pesto → Tree nuts and Dairy).
+- ingredients: for each ingredient index, a short standard name (for example "chicken thighs", "baby spinach", "double cream"), whether it's a pantry staple most kitchens already have (salt, oil, flour, sugar, dried spices, stock cubes, vinegar, soy sauce), and its allergens from the same list.`;
+
+const ALLERGEN_LIST = ["Celery", "Coconut", "Corn", "Dairy", "Eggs", "Fish", "Gluten", "Mustard", "Peanuts", "Sesame", "Shellfish", "Soy", "Sulfites", "Tree nuts"];
+
+const enrichTool = {
+  name: "enrich_recipes",
+  description: "Return the tidied version of every recipe you were given.",
+  strict: true,
+  input_schema: {
+    type: "object",
+    properties: {
+      recipes: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            id: { type: "string" },
+            steps: { type: "array", items: { type: "string" } },
+            totalMinutes: { type: "integer" },
+            difficulty: { type: "string", enum: ["Easy", "Medium", "Hard"] },
+            servings: { type: "integer" },
+            allergens: { type: "array", items: { type: "string", enum: ALLERGEN_LIST } },
+            ingredients: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  index: { type: "integer" },
+                  standardName: { type: "string" },
+                  pantryStaple: { type: "boolean" },
+                  allergens: { type: "array", items: { type: "string", enum: ALLERGEN_LIST } },
+                },
+                required: ["index", "standardName", "pantryStaple", "allergens"],
+                additionalProperties: false,
+              },
+            },
+          },
+          required: ["id", "steps", "totalMinutes", "difficulty", "servings", "allergens", "ingredients"],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ["recipes"],
+    additionalProperties: false,
+  },
+};
+
+export async function enrichRecipes(recipes, config) {
+  const input = recipes.map((r) => ({
+    id: r.id,
+    name: r.name,
+    ingredients: r.ingredients.map((i, index) => ({ index, name: i.name, amount: i.qty })),
+    method: r.steps.join("\n"),
+  }));
+  const request = {
+    model: config.importModel || "claude-sonnet-5-5",
+    max_tokens: 32000,
+    output_config: { effort: config.importEffort || "low" },
+    system: ENRICH_PROMPT,
+    tools: [enrichTool],
+    tool_choice: { type: "tool", name: "enrich_recipes" },
+    messages: [{ role: "user", content: `Tidy these ${input.length} recipes:\n\n${JSON.stringify(input, null, 1)}` }],
+  };
+  const result = await callWithTool(request, "enrich_recipes", config);
+  const ids = new Set(recipes.map((r) => r.id));
+  result.recipes = (result.toolInput.recipes || []).filter((e) => ids.has(e.id)).map((e) => ({ ...e, model: result.model }));
+  return result;
+}

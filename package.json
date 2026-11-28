@@ -7,7 +7,8 @@
   "scripts": {
     "start": "node server.js",
     "migrate": "node scripts/migrate.js",
-    "test": "node --test \"test/**/*.test.js\""
+    "test": "node --test \"test/**/*.test.js\"",
+    "import-recipes": "node scripts/import-mealdb.js"
   },
   "engines": {
     "node": ">=20"
