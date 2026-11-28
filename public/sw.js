@@ -2,7 +2,7 @@
    Network first, always: a new deploy shows up immediately. The cache is only a fallback when offline.
    Never touches /api or /auth (accounts, AI and saved data always go to the server). */
 const CACHE = "fridgefit-shell-v1";
-const SHELL = ["/", "/index.html", "/styles.css", "/app.js", "/scan.js", "/account.js", "/simulated_responses.js",
+const SHELL = ["/", "/index.html", "/styles.css", "/app.js", "/scan.js", "/mail-sources.js", "/account.js", "/simulated_responses.js",
   "/lib/food.js", "/lib/shelf-life.js", "/manifest.webmanifest", "/icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {

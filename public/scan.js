@@ -30,7 +30,7 @@ function newScan(source) {
   return { source, stage: "pick", dataUrl: null, image: null, error: "", receipt: null, emails: null, items: [], questions: [], text: "" };
 }
 
-const SOURCE_LABEL = { receipt: "receipt", photo: "photo", email: "email", paste: "pasted email" };
+const SOURCE_LABEL = { receipt: "receipt", photo: "photo", email: "email", paste: "pasted email", forward: "forwarded emails", outlook: "Outlook email" };
 
 /* ---------------------------- entry points ---------------------------- */
 
@@ -502,7 +502,7 @@ screens.scanReview = () => {
     ${s.items.length ? `<div class="found-list">${s.items.map((i) => `<span class="found-chip">${escapeHtml(i.name)}${i.confidence !== "high" ? ` <small>${i.confidence === "low" ? "not sure" : "fairly sure"}</small>` : ""}</span>`).join("")}</div>` : ""}
     ${s.questions.map((q) => questionCard(q, marked.indexOf(q) + 1)).join("")}
     <button class="btn primary block" onclick="commitScan()">Continue to my perishables</button>
-    <button class="link" onclick="${{ receipt: "snapReceipt()", photo: "snapFridge()", paste: "pasteReceipt()" }[s.source] || "connectEmail()"}">Start this one again</button>`;
+    <button class="link" onclick="${{ receipt: "snapReceipt()", photo: "snapFridge()", paste: "pasteReceipt()", forward: "openForward()", outlook: "openOutlook()" }[s.source] || "connectEmail()"}">Start this one again</button>`;
 };
 
 /* --------------------- freshness labels, icons, wording --------------------- */
@@ -670,7 +670,7 @@ function commitScan() {
   const prev = state.sourcesDone[s.source] || { items: 0, scans: 0 };
   const items = prev.items + added;
   const scans = prev.scans + 1;
-  const what = { receipt: `receipt${scans === 1 ? "" : "s"}`, photo: `photo${scans === 1 ? "" : "s"}`, email: `Gmail scan${scans === 1 ? "" : "s"}`, paste: `pasted email${scans === 1 ? "" : "s"}` }[s.source];
+  const what = { receipt: `receipt${scans === 1 ? "" : "s"}`, photo: `photo${scans === 1 ? "" : "s"}`, email: `Gmail scan${scans === 1 ? "" : "s"}`, paste: `pasted email${scans === 1 ? "" : "s"}`, forward: `forwarded email check${scans === 1 ? "" : "s"}`, outlook: `Outlook scan${scans === 1 ? "" : "s"}` }[s.source];
   state.sourcesDone[s.source] = { items, scans, note: `${items} item${items === 1 ? "" : "s"} from ${scans} ${what}. Tap to add more.` };
   state.scan = newScan(null);
   go("addGroceries");
@@ -680,7 +680,7 @@ function commitScan() {
 function photoSummary() {
   const s = state.scanSummary;
   if (!s) return "";
-  const icon = { receipt: "🧾", photo: "📷", email: "📧", paste: "📋" }[s.source];
+  const icon = { receipt: "🧾", photo: "📷", email: "📧", paste: "📋", forward: "📨", outlook: "📬" }[s.source];
   const parts = [`Your ${SOURCE_LABEL[s.source]} had ${s.found} perishable${s.found === 1 ? "" : "s"}`];
   if (s.answered) parts.push(`plus ${s.answered} you told us about`);
   const tail = [s.added && `${s.added} added to your list`, s.already && `${s.already} already on your list`].filter(Boolean).join(", ");

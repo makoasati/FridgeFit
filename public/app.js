@@ -603,6 +603,7 @@ screens.addGroceries = () => {
   ${real ? sourceCard({ key: "paste", icon: "📋", onclick: "pasteReceipt()",
     title: { first: "Paste a receipt email", again: "Paste another email" },
     hint: "Copy an order confirmation or e-receipt and paste it. Nothing to connect." }) : ""}
+  ${typeof emailSourceCards === "function" ? emailSourceCards(real) : ""}
   ${!real || GMAIL.allowed ? sourceCard({ key: "email", icon: "📧", onclick: "connectEmail()",
     title: { first: "Connect Gmail", again: "Scan Gmail again" },
     hint: real ? "Finds grocery receipts and orders from the last 3 weeks. Read-only." : "Simulated: no real account is connected.",
@@ -2086,10 +2087,10 @@ function keepCooking() {
 
 /* =========================== 7. RENDER =========================== */
 function renderAppBar() {
-  const setupScreens = ["quizPrefs", "quizTaste", "addGroceries", "receipt", "receiptPhoto", "fridgePhoto", "email", "pasteReceipt", "gmailRequest", "scanReview", "perishables"];
+  const setupScreens = ["quizPrefs", "quizTaste", "addGroceries", "receipt", "receiptPhoto", "fridgePhoto", "email", "pasteReceipt", "gmailRequest", "forward", "outlook", "scanReview", "perishables"];
   // After setup, the grocery and taste screens are reached from home, so "back" goes home
   const done = state.setupDone;
-  const back = { quizPrefs: done ? "home" : null, quizTaste: "quizPrefs", addGroceries: done ? "home" : "quizTaste", receipt: "addGroceries", fridgePhoto: "addGroceries", receiptPhoto: "addGroceries", email: "addGroceries", pasteReceipt: "addGroceries", gmailRequest: "addGroceries", scanReview: "addGroceries", perishables: done ? "home" : state.receiptStage === "scanned" ? "receipt" : "addGroceries", recipe: "home", progress: "home" }[state.screen];
+  const back = { quizPrefs: done ? "home" : null, quizTaste: "quizPrefs", addGroceries: done ? "home" : "quizTaste", receipt: "addGroceries", fridgePhoto: "addGroceries", receiptPhoto: "addGroceries", email: "addGroceries", pasteReceipt: "addGroceries", gmailRequest: "addGroceries", forward: "addGroceries", outlook: "addGroceries", scanReview: "addGroceries", perishables: done ? "home" : state.receiptStage === "scanned" ? "receipt" : "addGroceries", recipe: "home", progress: "home" }[state.screen];
   document.getElementById("appbar").innerHTML = `
     ${back ? `<button class="back" onclick="go('${back}')" aria-label="Back">‹</button>` : `<span class="back-spacer"></span>`}
     <div class="brand"><span class="leaf">🌿</span>FridgeFit</div>

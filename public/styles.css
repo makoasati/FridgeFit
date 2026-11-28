@@ -519,3 +519,13 @@ body.no-log .log-panel, body.no-log .log-toggle { display: none !important; }
 .admin-row .status { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; }
 .admin-row .status.requested { color: #a8521a; } .admin-row .status.approved { color: var(--green); } .admin-row .status.declined { color: var(--red); }
 .copy-box { width: 100%; min-height: 70px; font: 13px ui-monospace, monospace; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+
+/* ---------- forwarding inbox ---------- */
+.forward-address { display: flex; align-items: center; gap: 10px; padding: 12px 14px; margin: 6px 0 12px; background: #fff; border: 1.5px dashed var(--green); border-radius: 12px; }
+.forward-address code { flex: 1; font-size: 15px; font-weight: 600; color: var(--green-dark); word-break: break-all; }
+.sender-row { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.sender-row.pending span { color: #a8521a; }
+.howto { margin: 10px 0; padding: 10px 12px; background: #fff; border: 1px solid var(--line); border-radius: 12px; font-size: 14px; }
+.howto summary { cursor: pointer; font-weight: 600; }
+.howto ol { padding-left: 20px; margin: 8px 0 0; }
+.howto li { margin-bottom: 6px; }

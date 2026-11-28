@@ -69,6 +69,29 @@ Reading Gmail uses a "restricted" Google scope. Until Google verifies the app, a
 
 Opening Gmail to everyone needs Google's verification, which requires a domain you own (a `vercel.app` address can't be verified), plus a paid yearly security assessment. So on the free setup, Gmail stays an invite-only beta.
 
+### Forwarding inbox (receipt emails from anyone, free)
+
+People forward grocery receipts to one Gmail account that belongs to FridgeFit, and the app reads only that inbox. It works with any email provider, and Google's 100-tester limit doesn't apply, because the only Gmail account the app connects is your own.
+
+1. Create a free Gmail account for it, for example `fridgefit.receipts@gmail.com`. Set `FORWARD_INBOX_ADDRESS` to it.
+2. Add that account as a test user on the Gmail OAuth client.
+3. Sign in to FridgeFit as an admin. Open your account (👤) → **Gmail beta requests (admin)** → **Connect inbox**, and sign in as the inbox account.
+4. In Google's Testing mode that sign-in lasts about 7 days. The admin page shows when it was connected; reconnect when checks start failing.
+
+**How emails are matched to people.** Each forwarded email goes to whoever forwarded it. Their sign-in email counts automatically. They can add other addresses by sending the inbox an email with a code from that address. Gmail must confirm that email really came from that address (a DMARC pass), so nobody can claim someone else's address.
+
+**Gmail's confirmation code.** When someone sets up automatic forwarding, Gmail sends a confirmation code to the inbox. The app shows it to them ("Get my code").
+
+### Outlook connect (free)
+
+Microsoft lets personal Outlook and Hotmail accounts give read-only mail access without Google-style tester caps or reviews. Users see FridgeFit marked "unverified" on Microsoft's consent screen; some work or school accounts may be blocked by their IT.
+
+1. Go to the [Microsoft Entra admin center](https://entra.microsoft.com) (a free Microsoft account works) → App registrations → New registration.
+   - Supported account types: **any organizational directory and personal Microsoft accounts**.
+   - Redirect URI (Web): `https://YOUR-APP.vercel.app/auth/outlook/callback`. Add `http://localhost:3000/auth/outlook/callback` too for testing.
+2. API permissions → Microsoft Graph → Delegated: `Mail.Read`, `User.Read`, `offline_access`, `openid`, `email`.
+3. Certificates & secrets → New client secret. Set `MS_CLIENT_ID` (the Application ID) and `MS_CLIENT_SECRET`. Client secrets expire (up to 2 years); note the date.
+
 The free Vercel plan is for personal, non-commercial use: fine for a class project. A commercial launch would move to a paid plan.
 
 ## Run it on a laptop (development)

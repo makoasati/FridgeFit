@@ -18,8 +18,13 @@ import {
 import {
   loadMe, saveProfile, syncInventory, syncMarks, logEvent, chargeAI, deleteUserData, addMeal, updateMeal, history,
   gmailAccess, requestGmail, listGmailRequests, decideGmail,
+  listSenders, addSender, removeSender, senderMap, verifySender, seenMessageIds, markSeen, getSetting, setSetting,
 } from "./lib/user-data.js";
 import * as rank from "./lib/rank.js";
+import {
+  gmailMessageText, gmailHeader, fromIsAuthentic, ownerOf, senderCodeIn, gmailForwardingConfirmation, addressesIn, newSenderCode,
+  outlookAuthorizeUrl, OUTLOOK_TOKEN_URL, OUTLOOK_SCOPES, pickOutlookReceipts, outlookMessageText,
+} from "./lib/mail.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const envFile = path.join(here, ".env");
@@ -473,34 +478,7 @@ async function gmailGet(req, res, session, apiPath) {
   return data;
 }
 
-function htmlToText(html) {
-  return html
-    .replace(/<(style|script|head)[\s\S]*?<\/\1>/gi, " ")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|tr|li|h\d|table)>/gi, "\n")
-    .replace(/<\/t[dh]>/gi, "  ")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&#39;|&rsquo;|&lsquo;/g, "'").replace(/&quot;|&ldquo;|&rdquo;/g, '"').replace(/&#\d+;/g, " ")
-    .replace(/[ \t]+/g, " ")
-    .replace(/\n\s*\n+/g, "\n")
-    .trim();
-}
-
-function messageText(message) {
-  const parts = [];
-  const walk = (part) => {
-    if (part.body?.data) parts.push(part);
-    (part.parts || []).forEach(walk);
-  };
-  walk(message.payload);
-  const decode = (data) => Buffer.from(data.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
-  const plain = parts.find((p) => p.mimeType === "text/plain");
-  const html = parts.find((p) => p.mimeType === "text/html");
-  // Many store emails have a thin plain-text part; prefer the HTML when it carries more.
-  const plainText = plain ? decode(plain.body.data) : "";
-  const htmlText = html ? htmlToText(decode(html.body.data)) : "";
-  return (htmlText.length > plainText.length * 1.5 ? htmlText : plainText || htmlText || message.snippet || "").slice(0, 12000);
-}
+const messageText = gmailMessageText;   // lib/mail.js
 
 // Gmail is an invite-only beta until Google verifies the app. People request access in the app; the
 // admin adds their Gmail in Google Cloud (Google has no API for that) and approves them on the admin page.
@@ -555,6 +533,8 @@ async function finishGmailAuth(req, res) {
   addCookie(req, res, STATE_COOKIE, "", 0);
   if (params.get("error")) return sendHtml(res, 400, authPage("Gmail not connected", `Google said: ${params.get("error")}. You can close this window.`, false));
   if (!expected || params.get("state") !== expected) return sendHtml(res, 400, authPage("Gmail not connected", "This sign-in link expired. Close this window and try again.", false));
+  // The admin connecting FridgeFit's own receipts inbox comes back through the same address
+  if (expected.startsWith("inbox:")) return await finishInboxAuth(req, res, params);
   try {
     const data = await googleToken({ grant_type: "authorization_code", code: params.get("code"), redirect_uri: redirectUri(req) });
     const session = { token: { access_token: data.access_token, refresh_token: data.refresh_token, expires_at: Date.now() + data.expires_in * 1000 } };
@@ -566,6 +546,272 @@ async function finishGmailAuth(req, res) {
   } catch (error) {
     sendHtml(res, 500, authPage("Gmail not connected", error.message, false));
   }
+}
+
+/* ------------------------------ reading receipt emails with the AI ------------------------------ */
+// Shared by the forwarding inbox and Outlook: each email's text goes to readReceipt, in parallel so a scan
+// stays fast (and inside Vercel's time limit). Hosted, only metadata is logged.
+async function readReceiptEmails(emails, config, today, step) {
+  return Promise.all(emails.map(async (e) => {
+    const started = Date.now();
+    const meta = { id: e.id, subject: e.subject, from: e.from, date: e.date };
+    try {
+      const result = await readReceipt({ text: e.text, today, ...meta }, config);
+      writeLog({ type: "ai_request", step, provider: config.provider, model: result.model, latencyMs: Date.now() - started,
+        email: detail(meta), request: detail(result.request), output: detail({ store: result.store, lines: result.lines, problem: result.problem }), usage: result.usage });
+      return { ...meta, store: result.store, purchaseDate: result.date, lines: result.lines, problem: result.problem };
+    } catch (error) {
+      const message = explainError(error);
+      writeLog({ type: "ai_error", step, model: config.model, latencyMs: Date.now() - started, error: message });
+      return { ...meta, lines: [], error: message };
+    }
+  }));
+}
+
+/* ------------------------------ forwarding inbox ------------------------------ */
+// FridgeFit's own Gmail address (FORWARD_INBOX_ADDRESS) receives receipts people forward. Only that one
+// mailbox is ever connected, by the admin, so Google's 100-tester limit doesn't apply to the people
+// forwarding. Its sign-in is sealed with SESSION_SECRET and kept in app_settings.
+// In Google's "Testing" mode the inbox's sign-in lasts 7 days; the admin page says when to reconnect.
+
+const INBOX_KEY = "forward_inbox_token";
+const inboxAddress = () => String(process.env.FORWARD_INBOX_ADDRESS || "").trim().toLowerCase();
+const forwardConfigured = () => !!(inboxAddress() && gmailConfigured() && store);
+
+async function startInboxAuth(req, res) {
+  if (!isAdmin(currentUser(req))) return sendHtml(res, 404, "Not found");
+  if (!forwardConfigured()) return sendHtml(res, 400, "<p>Set FORWARD_INBOX_ADDRESS and the Google client keys first (see the README).</p>");
+  const state = `inbox:${crypto.randomBytes(16).toString("hex")}`;
+  addCookie(req, res, STATE_COOKIE, state, 600);
+  const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+  url.search = new URLSearchParams({ client_id: process.env.GOOGLE_CLIENT_ID, redirect_uri: redirectUri(req), response_type: "code",
+    scope: GMAIL_SCOPE, access_type: "offline", prompt: "consent", login_hint: inboxAddress(), state }).toString();
+  redirect(res, url.toString());
+}
+
+async function finishInboxAuth(req, res, params) {
+  if (!isAdmin(currentUser(req))) return sendHtml(res, 403, authPage("Inbox not connected", "Only an admin can connect the receipts inbox.", false));
+  try {
+    const data = await googleToken({ grant_type: "authorization_code", code: params.get("code"), redirect_uri: redirectUri(req) });
+    const profile = await (await fetch(`${GMAIL_API}/profile`, { headers: { Authorization: `Bearer ${data.access_token}` } })).json();
+    if (String(profile.emailAddress || "").toLowerCase() !== inboxAddress()) {
+      return sendHtml(res, 400, authPage("Wrong account", `You signed in as ${escapeText(profile.emailAddress || "?")}. Sign in as ${escapeText(inboxAddress())}, the receipts inbox.`, false));
+    }
+    await setSetting(store, INBOX_KEY, seal({ access_token: data.access_token, refresh_token: data.refresh_token, expires_at: Date.now() + data.expires_in * 1000, connected_at: Date.now() }));
+    writeLog({ type: "forward", event: "inbox_connected" });
+    sendHtml(res, 200, authPage("Receipts inbox connected", "You can close this window.", true));
+  } catch (error) {
+    sendHtml(res, 500, authPage("Inbox not connected", escapeText(error.message), false));
+  }
+}
+
+const escapeText = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+async function inboxToken() {
+  const raw = await getSetting(store, INBOX_KEY);
+  const token = raw ? unseal(raw) : null;
+  if (!token) throw Object.assign(new Error("The receipts inbox isn't connected yet."), { inbox: "not-connected" });
+  if (token.access_token && token.expires_at > Date.now() + 60_000) return token.access_token;
+  try {
+    const data = await googleToken({ grant_type: "refresh_token", refresh_token: token.refresh_token });
+    await setSetting(store, INBOX_KEY, seal({ ...token, access_token: data.access_token, expires_at: Date.now() + data.expires_in * 1000 }));
+    return data.access_token;
+  } catch {
+    throw Object.assign(new Error("The receipts inbox needs reconnecting."), { inbox: "expired" });
+  }
+}
+
+async function inboxGet(apiPath, token) {
+  const response = await fetch(`${GMAIL_API}${apiPath}`, { headers: { Authorization: `Bearer ${token}` } });
+  const data = await response.json();
+  if (!response.ok) throw new Error(`Inbox error ${response.status}: ${data.error?.message || "unknown"}`);
+  return data;
+}
+
+const META_HEADERS = ["From", "Subject", "Date", "X-Forwarded-For", "Resent-From", "X-Original-From", "Sender", "Authentication-Results"]
+  .map((h) => `metadataHeaders=${encodeURIComponent(h)}`).join("&");
+
+// Recent inbox emails nobody has been given yet, with just their headers
+async function unseenInboxMessages(token) {
+  const list = await inboxGet(`/messages?q=${encodeURIComponent("newer_than:30d")}&maxResults=60`, token);
+  const seen = await seenMessageIds(store);
+  const ids = (list.messages || []).map((m) => m.id).filter((id) => !seen.has(id));
+  return Promise.all(ids.map((id) => inboxGet(`/messages/${id}?format=metadata&${META_HEADERS}`, token)));
+}
+
+// Confirms added addresses: an email from that address, really sent by it (Gmail's DMARC check passes),
+// with the code from the app in the subject.
+async function confirmSenders(messages, senders) {
+  const confirmed = [];
+  for (const m of messages) {
+    const code = senderCodeIn(m);
+    if (!code) continue;
+    const from = addressesIn(gmailHeader(m, "From"))[0];
+    const s = from && senders.get(from);
+    if (s && !s.verified && s.code === code && fromIsAuthentic(m)) {
+      await verifySender(store, from);
+      s.verified = true;
+      await markSeen(store, s.userId, [m.id]);
+      confirmed.push(from);
+    }
+  }
+  return confirmed;
+}
+
+async function forwardStatus(req, res) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  if (!forwardConfigured()) return sendJson(res, 200, { available: false });
+  const raw = await getSetting(store, INBOX_KEY).catch(() => null);
+  const token = raw ? unseal(raw) : null;
+  sendJson(res, 200, {
+    available: !!token,
+    address: inboxAddress(),
+    senders: await listSenders(store, user),
+    ...(isAdmin(user) ? { admin: { connected: !!token, connectedAt: token?.connected_at || null } } : {}),
+  });
+}
+
+async function handleForwardScan(req, res) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const config = readConfig();
+  const body = await readBody(req).catch(() => ({}));
+  try {
+    const token = await inboxToken();
+    const messages = await unseenInboxMessages(token);
+    const senders = await senderMap(store);
+    const confirmed = await confirmSenders(messages, senders);
+    const mine = messages.filter((m) => ownerOf(m, senders, inboxAddress()) === user.id && !senderCodeIn(m) && !gmailForwardingConfirmation(m))
+      .sort((a, b) => Number(b.internalDate) - Number(a.internalDate))
+      .slice(0, config.gmailMaxEmails || 5);
+    const full = await Promise.all(mine.map((m) => inboxGet(`/messages/${m.id}?format=full`, token)));
+    const emails = await readReceiptEmails(full.map((m) => ({ id: m.id, subject: gmailHeader(m, "Subject"), from: gmailHeader(m, "From"), date: gmailHeader(m, "Date"), text: messageText(m) })),
+      config, body.today, "forwarded_receipt");
+    await markSeen(store, user.id, mine.map((m) => m.id));
+    writeLog({ type: "forward", event: "scan", unseen: messages.length, mine: mine.length, confirmedSenders: confirmed.length });
+    sendJson(res, 200, { emails, confirmed: confirmed.filter((a) => senders.get(a)?.userId === user.id) });
+  } catch (error) {
+    writeLog({ type: "forward", event: "error", error: error.message });
+    sendJson(res, error.inbox ? 503 : 502, { error: error.inbox ? "Forwarded receipts can't be read right now. Try again later, or paste the email instead." : error.message, inbox: error.inbox || null });
+  }
+}
+
+// When someone sets up automatic forwarding in Gmail, Gmail emails the inbox a confirmation code.
+// This finds it for them, but only for an address they've proven is theirs.
+async function forwardGmailCode(req, res) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  try {
+    const mine = new Set((await listSenders(store, user)).filter((s) => s.verified).map((s) => s.email));
+    const token = await inboxToken();
+    const list = await inboxGet(`/messages?q=${encodeURIComponent("from:forwarding-noreply@google.com newer_than:2d")}&maxResults=20`, token);
+    for (const { id } of list.messages || []) {
+      const m = await inboxGet(`/messages/${id}?format=metadata&${META_HEADERS}`, token);
+      const c = gmailForwardingConfirmation(m);
+      if (c && mine.has(c.forAddress)) return sendJson(res, 200, { code: c.code, forAddress: c.forAddress });
+    }
+    sendJson(res, 404, { error: "No confirmation code yet. In Gmail, add the forwarding address first, then try again in a minute." });
+  } catch (error) {
+    sendJson(res, 502, { error: error.inbox ? "The receipts inbox can't be read right now. Try again later." : error.message });
+  }
+}
+
+/* ------------------------------ Outlook connect ------------------------------ */
+// Read-only (Mail.Read) through Microsoft's sign-in. Microsoft doesn't cap testers the way Google does, so
+// it's open to everyone. Personal Outlook/Hotmail accounts work; some work or school accounts may be blocked
+// by their IT. The sign-in is kept in an encrypted, HTTP-only cookie, like Gmail's.
+
+const OUTLOOK_COOKIE = "ff_outlook";
+const OUTLOOK_STATE = "ff_outlook_state";
+const outlookConfigured = () => !!(process.env.MS_CLIENT_ID && process.env.MS_CLIENT_SECRET);
+const outlookRedirect = (req) => `${siteOrigin(req)}/auth/outlook/callback`;
+const readOutlook = (req) => (cookies(req)[OUTLOOK_COOKIE] ? unseal(cookies(req)[OUTLOOK_COOKIE]) : null);
+const saveOutlook = (req, res, token) => addCookie(req, res, OUTLOOK_COOKIE, seal(token), 60 * 60 * 24 * 90);
+
+async function msToken(req, params) {
+  const response = await fetch(OUTLOOK_TOKEN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: process.env.MS_CLIENT_ID, client_secret: process.env.MS_CLIENT_SECRET, redirect_uri: outlookRedirect(req), scope: OUTLOOK_SCOPES, ...params }),
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(`Microsoft sign-in failed: ${data.error_description?.split("\r\n")[0] || data.error || response.status}`);
+  return data;
+}
+
+const outlookPage = (title, text, ok) => `<!doctype html><meta charset="utf-8"><title>${title}</title>
+<body style="font:16px system-ui,sans-serif;padding:32px;max-width:520px"><h2>${title}</h2><p>${text}</p>
+<script>if (${ok} && window.opener) { window.opener.postMessage({ type: "outlook-connected" }, location.origin); setTimeout(() => window.close(), 900); }</script>`;
+
+function startOutlookAuth(req, res) {
+  if (!outlookConfigured()) return sendHtml(res, 400, "<p>Outlook isn't set up yet (MS_CLIENT_ID and MS_CLIENT_SECRET, see the README).</p>");
+  if (!currentUser(req)) return sendHtml(res, 401, "<p>Sign in to FridgeFit first.</p>");
+  const state = crypto.randomBytes(16).toString("hex");
+  addCookie(req, res, OUTLOOK_STATE, state, 600);
+  redirect(res, outlookAuthorizeUrl({ clientId: process.env.MS_CLIENT_ID, redirectUri: outlookRedirect(req), state }));
+}
+
+async function finishOutlookAuth(req, res) {
+  const params = new URL(req.url, "http://localhost").searchParams;
+  const expected = cookies(req)[OUTLOOK_STATE];
+  addCookie(req, res, OUTLOOK_STATE, "", 0);
+  if (params.get("error")) return sendHtml(res, 400, outlookPage("Outlook not connected", `Microsoft said: ${escapeText(params.get("error_description") || params.get("error"))}. Work or school accounts may need their IT's approval; a personal Outlook account works.`, false));
+  if (!expected || params.get("state") !== expected) return sendHtml(res, 400, outlookPage("Outlook not connected", "This sign-in link expired. Close this window and try again.", false));
+  try {
+    const data = await msToken(req, { grant_type: "authorization_code", code: params.get("code") });
+    const me = await (await fetch("https://graph.microsoft.com/v1.0/me?$select=mail,userPrincipalName", { headers: { Authorization: `Bearer ${data.access_token}` } })).json();
+    saveOutlook(req, res, { access_token: data.access_token, refresh_token: data.refresh_token, expires_at: Date.now() + data.expires_in * 1000, email: me.mail || me.userPrincipalName || "" });
+    writeLog({ type: "outlook", event: "connected" });
+    sendHtml(res, 200, outlookPage("Outlook connected", "You can close this window and go back to FridgeFit.", true));
+  } catch (error) {
+    sendHtml(res, 500, outlookPage("Outlook not connected", escapeText(error.message), false));
+  }
+}
+
+async function outlookAccessToken(req, res) {
+  const token = readOutlook(req);
+  if (!token) throw new Error("Outlook isn't connected.");
+  if (token.access_token && token.expires_at > Date.now() + 60_000) return token.access_token;
+  if (!token.refresh_token) throw new Error("Your Outlook sign-in expired. Connect Outlook again.");
+  const data = await msToken(req, { grant_type: "refresh_token", refresh_token: token.refresh_token });
+  saveOutlook(req, res, { ...token, access_token: data.access_token, refresh_token: data.refresh_token || token.refresh_token, expires_at: Date.now() + data.expires_in * 1000 });
+  return data.access_token;
+}
+
+async function handleOutlookScan(req, res) {
+  const config = readConfig();
+  const body = await readBody(req).catch(() => ({}));
+  try {
+    const token = await outlookAccessToken(req, res);
+    const headers = { Authorization: `Bearer ${token}`, Prefer: 'outlook.body-content-type="text"' };
+    // Broad search, then filter to grocery receipts from the last 3 weeks in code (lib/mail.js)
+    const search = encodeURIComponent('"receipt OR order OR delivered OR purchase"');
+    const select = "id,subject,from,receivedDateTime,bodyPreview";
+    const list = await (await fetch(`https://graph.microsoft.com/v1.0/me/messages?$search=${search}&$top=50&$select=${select}`, { headers })).json();
+    if (list.error) throw new Error(`Outlook error: ${list.error.message}`);
+    const picked = pickOutlookReceipts(list.value || [], { max: config.gmailMaxEmails || 5 });
+    const full = await Promise.all(picked.map(async (m) => (await fetch(`https://graph.microsoft.com/v1.0/me/messages/${encodeURIComponent(m.id)}?$select=id,subject,from,receivedDateTime,body,bodyPreview`, { headers })).json()));
+    const emails = await readReceiptEmails(full.filter((m) => !m.error).map((m) => ({
+      id: m.id, subject: m.subject || "", from: `${m.from?.emailAddress?.name || ""} <${m.from?.emailAddress?.address || ""}>`, date: m.receivedDateTime || "", text: outlookMessageText(m),
+    })), config, body.today, "outlook_receipt");
+    writeLog({ type: "outlook", event: "scan", searched: (list.value || []).length, picked: picked.length });
+    sendJson(res, 200, { emails });
+  } catch (error) {
+    writeLog({ type: "outlook", event: "error", error: error.message });
+    sendJson(res, 502, { error: error.message });
+  }
+}
+
+function outlookStatus(req) {
+  const token = readOutlook(req);
+  return { configured: outlookConfigured(), connected: !!token, email: token?.email || "" };
+}
+
+function disconnectOutlook(req, res) {
+  addCookie(req, res, OUTLOOK_COOKIE, "", 0);
+  writeLog({ type: "outlook", event: "disconnected" });
+  sendJson(res, 200, { configured: outlookConfigured(), connected: false, email: "" });
 }
 
 async function handleGmailScan(req, res) {
@@ -757,6 +1003,7 @@ async function finishSignIn(req, res) {
 async function signOut(req, res) {
   addCookie(req, res, SESSION_COOKIE, "", 0);
   addCookie(req, res, GMAIL_COOKIE, "", 0);   // on a shared device, signing out also forgets Gmail
+  addCookie(req, res, OUTLOOK_COOKIE, "", 0);
   sendJson(res, 200, { ok: true });
 }
 
@@ -814,6 +1061,7 @@ async function deleteAccount(req, res) {
   if (supabaseConfigured() && !user.local) await deleteAuthUser({ userId: user.id });
   addCookie(req, res, SESSION_COOKIE, "", 0);
   addCookie(req, res, GMAIL_COOKIE, "", 0);
+  addCookie(req, res, OUTLOOK_COOKIE, "", 0);
   writeLog({ type: "auth", event: "account_deleted" });
   sendJson(res, 200, { ok: true });
 }
@@ -898,6 +1146,21 @@ export async function handler(req, res) {
     }
     if (route === "POST /api/gmail/disconnect") return await disconnectGmail(req, res);
     if (route === "GET /auth/google") return await startGmailAuth(req, res);
+
+    // Forwarding inbox (everyone), and the admin connecting it
+    if (route === "GET /api/forward/status") return await forwardStatus(req, res);
+    if (route === "POST /api/forward/senders") return await withUser(req, res, (user, body) => addSender(store, user, body, newSenderCode));
+    if (route === "DELETE /api/forward/senders") return await withUser(req, res, async (user) => removeSender(store, user, { email: new URL(req.url, "http://localhost").searchParams.get("email") }));
+    if (route === "POST /api/forward/scan") return (await blockedFromAI(req, res)) || (await handleForwardScan(req, res));
+    if (route === "GET /api/forward/gmail-code") return await forwardGmailCode(req, res);
+    if (route === "GET /auth/inbox") return await startInboxAuth(req, res);
+
+    // Outlook connect (everyone, read-only)
+    if (route === "GET /api/outlook/status") return sendJson(res, 200, outlookStatus(req));
+    if (route === "POST /api/outlook/scan") return (await blockedFromAI(req, res)) || (await handleOutlookScan(req, res));
+    if (route === "POST /api/outlook/disconnect") return disconnectOutlook(req, res);
+    if (route === "GET /auth/outlook") return startOutlookAuth(req, res);
+    if (route === "GET /auth/outlook/callback") return await finishOutlookAuth(req, res);
 
     // Admin: Gmail beta requests (only for ADMIN_EMAILS)
     if (route === "GET /api/admin/gmail" || route === "POST /api/admin/gmail") {

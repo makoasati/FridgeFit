@@ -76,6 +76,7 @@ async function loadSavedData() {
   ACCOUNT.usage = me.usage;
   applyHistory(me.history);
   if (typeof refreshGmailStatus === "function") refreshGmailStatus();   // Gmail beta status for this person
+  if (typeof refreshForwardStatus === "function") { refreshForwardStatus(); refreshOutlookStatus(); }
   ACCOUNT.saved = snapshots();               // what's on the server now; nothing to save yet
   ACCOUNT.hydrated = true;
   log("Setup", p && p.setupDone
@@ -337,6 +338,7 @@ const ADMIN = { list: null, error: "", busy: false };
 async function openAdmin() {
   state.accountBack = "account";
   go("admin");
+  if (typeof refreshForwardStatus === "function") refreshForwardStatus();
   await loadAdmin();
 }
 
@@ -400,5 +402,6 @@ screens.admin = () => {
       ${waiting.map(row).join("")}` : `<div class="notice">No one is waiting.</div>`}
     ${L.requests.some((r) => r.status !== "requested") ? `<h3 class="section-label">Decided</h3>${L.requests.filter((r) => r.status !== "requested").map(row).join("")}` : ""}
     <p class="small-text muted">Removing someone here hides Gmail in their app. Also remove them from Google Cloud's test users to free the spot.</p>
+    ${typeof inboxAdminCard === "function" ? inboxAdminCard() : ""}
     <button class="btn ghost block" onclick="go('account')">Back</button>`;
 };
