@@ -157,3 +157,57 @@ test("local ids are stable and UUID-shaped", () => {
   assert.equal(localUserId("A@b.com"), localUserId("a@b.com"));
   assert.match(localUserId("a@b.com"), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/);
 });
+
+/* ---------------- meals, progress and learning ---------------- */
+import { addMeal, updateMeal, history } from "../lib/user-data.js";
+
+test("a cooked meal is saved, then gets its rating and follow-up", async () => {
+  const store = tmpStore();
+  const { id } = await addMeal(store, alice, { recipeId: "mdb-1", recipeName: "Shakshuka", usedItems: [{ id: "a", name: "Eggs", urgency: "long" }, { id: "b", name: "Spinach", urgency: "urgent" }], swaps: ["feta → halloumi"] });
+  await updateMeal(store, alice, id, { notes: "Too salty" });
+  await updateMeal(store, alice, id, { rating: 5, followUp: { taste: "Loved it", recipe: ["Make again"] } });
+  const [m] = await store.select("meals", { user_id: alice.id });
+  assert.equal(m.rating, 5);
+  assert.equal(m.notes, "Too salty");
+  assert.equal(m.follow_up_done, true);
+  assert.deepEqual(m.swaps, ["feta → halloumi"]);
+});
+
+test("someone else's meal can't be updated", async () => {
+  const store = tmpStore();
+  const { id } = await addMeal(store, alice, { recipeId: "mdb-1", recipeName: "X" });
+  await assert.rejects(updateMeal(store, bob, id, { rating: 1 }), /wasn't found/);
+});
+
+test("progress counts meals, food used before it went off, food thrown out and the average rating", async () => {
+  const store = tmpStore();
+  const m1 = await addMeal(store, alice, { recipeId: "r1", recipeName: "One", usedItems: [{ id: "a", urgency: "urgent" }, { id: "b", urgency: "soon" }, { id: "c", urgency: "long" }] });
+  const m2 = await addMeal(store, alice, { recipeId: "r2", recipeName: "Two", usedItems: [{ id: "d", urgency: "week" }] });
+  await updateMeal(store, alice, m1.id, { rating: 5, followUp: {} });
+  await updateMeal(store, alice, m2.id, { rating: 2, followUp: {} });
+  await syncInventory(store, alice, { items: [{ id: "x", name: "Milk", stock: "spoiled" }, { id: "y", name: "Eggs" }] });
+  const h = await history(store, alice, { catalog: [{ id: "r1", cuisine: "Thai" }, { id: "r2", cuisine: "British" }] });
+  assert.deepEqual(h.progress, { mealsCooked: 2, itemsUsedBeforeBad: 2, itemsThrownOut: 1, averageRating: 3.5, ratedMeals: 2 });
+  assert.deepEqual(h.liked, { recipeIds: ["r1"], cuisines: ["Thai"] });
+  assert.deepEqual(h.disliked.recipeIds, ["r2"]);
+  assert.equal(h.recentRatings.length, 2);
+});
+
+test("the follow-up waits until the next local day, using the person's time zone", async () => {
+  const store = tmpStore();
+  // Cooked at 9 pm in Chicago on Nov 28 = 03:00 UTC on Nov 29
+  await store.insert("meals", [{ user_id: alice.id, recipe_id: "r1", recipe_name: "Late dinner", cooked_at: "2026-11-29T03:00:00.000Z" }]);
+  const sameNight = await history(store, alice, { today: "2026-11-28", tzOffset: 360 });
+  assert.equal(sameNight.pendingFollowUp, null, "not the same evening");
+  const nextMorning = await history(store, alice, { today: "2026-11-29", tzOffset: 360 });
+  assert.equal(nextMorning.pendingFollowUp.recipeName, "Late dinner", "asked the next morning, not a day late");
+});
+
+test("a skipped follow-up isn't asked again", async () => {
+  const store = tmpStore();
+  const { id } = await addMeal(store, alice, { recipeId: "r1", recipeName: "X" });
+  await store.update("meals", { id }, { cooked_at: "2026-11-01T18:00:00.000Z" });
+  assert.ok((await history(store, alice, { today: "2026-11-28" })).pendingFollowUp);
+  await updateMeal(store, alice, id, { skipFollowUp: true });
+  assert.equal((await history(store, alice, { today: "2026-11-28" })).pendingFollowUp, null);
+});

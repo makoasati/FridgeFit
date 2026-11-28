@@ -15,7 +15,7 @@ import {
   authConfigured, pkcePair, googleAuthorizeUrl, sendEmailSignIn, verifyEmailCode, exchangeCode,
   deleteAuthUser, explainAuthError, localUserId,
 } from "./lib/auth.js";
-import { loadMe, saveProfile, syncInventory, syncMarks, logEvent, chargeAI, deleteUserData } from "./lib/user-data.js";
+import { loadMe, saveProfile, syncInventory, syncMarks, logEvent, chargeAI, deleteUserData, addMeal, updateMeal, history } from "./lib/user-data.js";
 import * as rank from "./lib/rank.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -842,10 +842,25 @@ export async function handler(req, res) {
     if (route === "GET /auth/dev-login") return await devLogin(req, res);
 
     // The person's saved data
-    if (route === "GET /api/me") return await withUser(req, res, (user) => loadMe(store, user, { limit: dailyLimit() }));
+    if (route === "GET /api/me") {
+      const q = new URL(req.url, "http://localhost").searchParams;
+      return await withUser(req, res, async (user) => ({
+        ...(await loadMe(store, user, { limit: dailyLimit() })),
+        history: await history(store, user, { today: q.get("today"), tzOffset: q.get("tz"), catalog: await loadCatalog().catch(() => []) }),
+      }));
+    }
     if (route === "PUT /api/profile") return await withUser(req, res, (user, body) => saveProfile(store, user, body));
     if (route === "PUT /api/inventory") return await withUser(req, res, (user, body) => syncInventory(store, user, body));
     if (route === "PUT /api/marks") return await withUser(req, res, (user, body) => syncMarks(store, user, body));
+    if (route === "POST /api/meals") return await withUser(req, res, (user, body) => addMeal(store, user, body));
+    if (req.method === "PATCH" && pathname.startsWith("/api/meals/")) {
+      const mealId = decodeURIComponent(pathname.slice("/api/meals/".length));
+      return await withUser(req, res, (user, body) => updateMeal(store, user, mealId, body));
+    }
+    if (route === "GET /api/history") {
+      const q = new URL(req.url, "http://localhost").searchParams;
+      return await withUser(req, res, async (user) => history(store, user, { today: q.get("today"), tzOffset: q.get("tz"), catalog: await loadCatalog().catch(() => []) }));
+    }
     if (route === "DELETE /api/account") return await deleteAccount(req, res);
 
     // Recipes from the catalog, ranked for this person (no AI, no daily limit)

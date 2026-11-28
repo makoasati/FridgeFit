@@ -499,3 +499,11 @@ a.btn.block { display: flex; }
 .credit a { color: var(--green); }
 .paste-box { width: 100%; padding: 12px 14px; border: 1.5px solid var(--line); border-radius: 12px; font: inherit; font-size: 14px; background: #fff; color: var(--ink); resize: vertical; }
 .paste-box:focus { outline: none; border-color: var(--green); }
+
+/* ---------- home: follow-up due, grocery shortcuts ---------- */
+.followup-card { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 14px; margin: 4px 0 12px;
+  background: var(--yellow-soft); border: 1.5px solid var(--yellow); border-radius: var(--radius); cursor: pointer; font: inherit; color: var(--ink); }
+.followup-card b { display: block; }
+.followup-card small { color: var(--muted); }
+.followup-card .chev { margin-left: auto; color: var(--muted); font-size: 20px; }
+.home-actions { margin: 0 0 12px; }

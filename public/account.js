@@ -35,10 +35,24 @@ async function bootAccount() {
   await loadSavedData();
 }
 
+/* Today's date and time zone, so the server can tell when "yesterday's meal" is due for a follow-up */
+const dayQuery = () => `today=${encodeURIComponent(localDate())}&tz=${new Date().getTimezoneOffset()}`;
+
+/* What the person's own meals say: progress numbers, what they liked, and a follow-up that's due */
+function applyHistory(h) {
+  if (!h) return;
+  state.history = h;
+  state.liked = h.liked;
+  state.disliked = h.disliked;
+  state.recentRatings = h.recentRatings;
+  state.recentlyCooked = h.recentlyCooked || [];
+  state.pendingFollowUp = h.pendingFollowUp;
+}
+
 async function loadSavedData() {
   let me;
   try {
-    const res = await apiFetch("/api/me");
+    const res = await apiFetch(`/api/me?${dayQuery()}`);
     if (res.status === 401) return;          // onSignedOut already moved to sign-in
     me = await res.json();
     if (!res.ok) throw new Error(me.error || `HTTP ${res.status}`);
@@ -58,6 +72,7 @@ async function loadSavedData() {
   state.rejected = (me.marks.rejected || []).map((r) => r.recipeId);
   state.rejectedReasons = Object.fromEntries((me.marks.rejected || []).map((r) => [r.recipeId, r.reason]));
   ACCOUNT.usage = me.usage;
+  applyHistory(me.history);
   ACCOUNT.saved = snapshots();               // what's on the server now; nothing to save yet
   ACCOUNT.hydrated = true;
   log("Setup", p && p.setupDone
@@ -175,10 +190,14 @@ async function verifySignInCode() {
 /* After every render, compare what's on screen with what was last saved, and send only the parts
    that changed, a moment later (so a burst of taps is one save). */
 
+/* What the database records for an item, from the status the app already tracks: cooked with → used,
+   went bad → spoiled, "don't have it" → removed. These are the outcomes the freshness estimates learn from. */
+const STOCK_FOR = { used: "used", spoiled: "spoiled", missing: "removed" };
+
 function snapshots() {
   return {
     profile: JSON.stringify({ prefs: state.prefs, tasteAnswers: state.tasteAnswers, setupDone: !!state.setupDone }),
-    inventory: JSON.stringify(state.inventory),
+    inventory: JSON.stringify(state.inventory.map((i) => ({ ...i, stock: STOCK_FOR[i.status] || "have" }))),
     marks: JSON.stringify({ saved: state.saved, rejected: state.rejected.map((id) => ({ recipeId: id, reason: (state.rejectedReasons || {})[id] || null })) }),
   };
 }
@@ -243,6 +262,8 @@ screens.account = () => {
       ${u ? `<div class="row-between"><span class="muted">AI requests today</span><b>${Math.min(u.today, u.limit)} of ${u.limit}</b></div>` : ""}
     </div>
     <button class="btn ghost block" onclick="go(state.accountBack || 'home')">Back</button>
+    <button class="btn ghost block" onclick="go('quizPrefs')">🍽️ Edit tastes and allergies</button>
+    ${state.history && state.history.progress.mealsCooked ? `<button class="btn ghost block" onclick="openProgress()">📈 Your progress</button>` : ""}
     <button class="btn ghost block" onclick="signOut()">Sign out</button>
 
     <h3 class="section-label">Delete your account</h3>
@@ -279,3 +300,20 @@ async function deleteAccount() {
 }
 
 bootAccount();
+
+/* Progress from the account screen, from the person's own history */
+async function openProgress() {
+  try {
+    const res = await apiFetch(`/api/history?${dayQuery()}`);
+    if (res.ok) applyHistory(await res.json());
+  } catch {}
+  const p = (state.history || {}).progress;
+  if (!p) return toast("Cook a meal first to see your progress.");
+  state.progress = {
+    itemsUsedBeforeBad: p.itemsUsedBeforeBad,
+    mealsCookedAtHome: p.mealsCooked,
+    itemsThrownOut: p.itemsThrownOut,
+    averageRating: p.averageRating == null ? "Not rated yet" : `${p.averageRating.toFixed(1)} / 5`,
+  };
+  go("progress");
+}

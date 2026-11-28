@@ -475,6 +475,7 @@ function showRecipes(list, { mode, title, subtitle, why }) {
 }
 
 function setupProgress(step) {
+  if (state.setupDone) return "";             // returning to add groceries or edit tastes: no setup bar
   const total = 5;
   return `<div class="setup-progress"><span>Setup · step ${step} of ${total}</span>
     <div class="bar"><div style="width:${(step / total) * 100}%"></div></div></div>`;
@@ -684,7 +685,7 @@ screens.perishables = () => {
     ${addItemForm()}
     ${BACKEND.mode === "real" ? `<button class="btn ghost block" onclick="go('addGroceries')">＋ Add from a receipt, photo or Gmail</button>` : ""}
     <div class="note-card">🫙 ${SIM.pantryNote}</div>
-    <button class="btn primary block" onclick="savePerishables()">Save and see tonight's recipes</button>`;
+    <button class="btn primary block" onclick="savePerishables()">${state.setupDone ? "Save and update tonight's recipes" : "Save and see tonight's recipes"}</button>`;
 };
 
 /* Add something the receipt or photo missed. The user says roughly when it needs using. */
@@ -810,11 +811,24 @@ screens.home = () => {
           <span><b>${escapeHtml(r.name)}</b><small>${r.minutes} min · ${matchPercent(id)}% match</small></span><span class="chev">›</span></button>`;
       }).join("")
     : "";
+  const pending = BACKEND.available && state.pendingFollowUp;
+  const haveCount = state.inventory.filter((i) => inventoryItem(i.id)).length;
   return `
     <div class="greeting">
       <div><h2>Hi! What's for dinner?</h2>
       <p class="muted">${todayName()} · ${minutesTonight()} min tonight</p></div>
     </div>
+    ${pending ? `
+      <button class="followup-card" onclick="openFollowUp(state.pendingFollowUp)">
+        <span class="notif-icon">🌿</span>
+        <span><b>How was the ${escapeHtml(pending.recipeName || "meal")}?</b><small>Rate it and tell us what's left. It makes tomorrow's picks better.</small></span>
+        <span class="chev">›</span>
+      </button>` : ""}
+    ${BACKEND.available ? `
+      <div class="row home-actions">
+        <button class="btn ghost small" onclick="go('addGroceries')">🧾 Add groceries</button>
+        <button class="btn ghost small" onclick="go('perishables')">🥬 My groceries (${haveCount})</button>
+      </div>` : ""}
     <form class="search" onsubmit="event.preventDefault(); runSearch()">
       <span>🔍</span>
       <input id="searchBox" type="search" placeholder="Search recipes or ingredients" value="${escapeHtml(h.query)}">
@@ -1168,7 +1182,16 @@ function finishTaste() {
   const yes = SIM.exampleRecipes.filter((r) => state.tasteAnswers[r.id] === "yes").map((r) => r.name);
   const no = SIM.exampleRecipes.filter((r) => state.tasteAnswers[r.id] === "no").map((r) => r.name);
   log("Setup", `Taste check done: ${yes.length} Yes, ${no.length} No, ${SIM.exampleRecipes.length - yes.length - no.length} skipped`);
+  if (state.setupDone) return backHomeFresh("Updated tastes and allergies");   // editing later: straight back with new picks
   go("addGroceries");
+}
+
+/* After changing groceries or tastes later on: fresh picks for tonight, back on home */
+function backHomeFresh(why) {
+  state.tonight = null;
+  Object.assign(state.home, { query: "", chip: null });
+  showTonight(why);
+  go("home");
 }
 
 /* Step 1: groceries */
@@ -1243,6 +1266,7 @@ function removeItem(id) {
 
 function savePerishables() {
   state.setupDone = true;
+  state.tonight = null;                        // the list changed: pick tonight's recipes again
   state.inventory.forEach((i) => { if (i.status === "detected") i.status = "confirmed"; });
   log("Setup", `Setup complete. Saved preferences and ${state.inventory.length} perishables: ${state.inventory.map((i) => `${i.name} (${i.freshness})`).join("; ")}`);
   showTonight("Home opened");
@@ -1285,7 +1309,7 @@ function rankContext(extraExclude = []) {
     tasteAnswers: SIM.exampleRecipes.filter((r) => state.tasteAnswers[r.id])
       .map((r) => ({ dish: r.name, cuisine: r.cuisine, answer: state.tasteAnswers[r.id] })),
     minutesTonight: minutesTonight(),
-    exclude: [...new Set([...state.saved, ...state.rejected, ...extraExclude])],
+    exclude: [...new Set([...state.saved, ...state.rejected, ...(state.recentlyCooked || []).slice(0, 3), ...extraExclude])],
     liked: state.liked || {},
     disliked: state.disliked || {},
   };
@@ -1740,7 +1764,30 @@ function cookDone() {
   log("Cooking", `Tapped Done: finished cooking “${r.name}” (cooking flow completed)`);
   log("Inventory", `Deducted used ingredients: ${unique.map((i) => i.name).join(", ") || "none"}`);
   log("AI", `Completion summary: used before they went bad: ${c.usedBeforeBad.join(", ") || "none"}${c.wentBad.length ? `; went bad: ${c.wentBad.join(", ")}` : ""}`);
+  c.usedItems = unique.map((i) => ({ id: i.id, name: i.name, emoji: i.emoji, urgency: i.urgency }));
+  if (BACKEND.available && BACKEND.signedIn) saveMeal();
   go("wrapUp");
+}
+
+/* Save the cooked meal: what was used (and how close to going off), swaps, anything that went bad */
+async function saveMeal() {
+  const c = state.cook;
+  const swaps = currentIngredients(c.recipeId).filter((i) => i.swappedFrom)
+    .map((i) => (i.leftOut ? `left out ${i.swappedFrom}` : `${i.swappedFrom} → ${i.name}`));
+  try {
+    const res = await apiFetch("/api/meals", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ recipeId: c.recipeId, recipeName: recipeById(c.recipeId).name, usedItems: c.usedItems, swaps, wentBad: c.wentBad }) });
+    const data = await res.json();
+    if (res.ok) c.mealId = data.id;
+  } catch {}
+}
+
+async function patchMeal(mealId, body) {
+  if (!mealId || !BACKEND.available) return true;
+  try {
+    const res = await apiFetch(`/api/meals/${encodeURIComponent(mealId)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    return res.ok;
+  } catch { return false; }
 }
 
 /* Step 6: wrap up */
@@ -1781,13 +1828,22 @@ function finishWrapUp() {
   c.comment = document.getElementById("processComment").value.trim();
   log("Feedback", `Cooking-process feedback: ${c.process.join(", ") || "no prompts tapped"}${c.comment ? `; comment: “${c.comment}”` : ""}`);
   log("Cooking", `Cooking outcome: completed with Done${c.photo ? ", photo added" : ", no photo"}${c.saved ? ", saved to cookbook" : ""}`);
+  const notes = [c.process.join(", "), c.comment].filter(Boolean).join(". ");
+  if (notes) patchMeal(c.mealId, { notes });
   go("later");
 }
 
-/* ---- Step 7: Later follow-up. A "Next day" button simulates the notification. ---- */
+/* ---- Step 7: Later follow-up. Live, the follow-up is asked on the next visit from tomorrow on
+   (or now, if they'd rather). In the plain-file demo, "Next day" simulates the notification. ---- */
 screens.later = () => {
   const L = SIM.later;
-  const r = recipeById(state.cook.recipeId);
+  if (BACKEND.available) {
+    return `
+      <div class="later-hero"><div class="welcome-art">🌙</div><h2>${L.title}</h2>
+        <p class="muted center">Next time you open FridgeFit (from tomorrow), we'll ask how it went and what's left in your fridge.</p></div>
+      <button class="btn primary block" onclick="keepCooking()">Back to recipes</button>
+      <button class="btn ghost block" onclick="openFollowUp()">Tell us how it went now</button>`;
+  }
   return `
     <div class="later-hero"><div class="welcome-art">🌙</div><h2>${L.title}</h2><p class="muted center">${L.body}</p></div>
     <button class="btn primary block" onclick="nextDay()">⏭ ${L.nextDayButton}</button>
@@ -1806,11 +1862,16 @@ screens.notification = () => {
     <p class="muted center small-text">Tap the notification to open it.</p>`;
 };
 
-/* Perishables the user used (ask what happened) and ones about to expire that weren't used (ask if still there) */
+/* Perishables the user used (ask what happened) and ones about to expire that weren't used (ask if still there).
+   For a meal cooked on an earlier visit, the used items come from the saved meal (they're off the list now). */
 function followUpItems() {
-  const c = state.cook;
-  const used = state.inventory.filter((i) => (c.used || []).includes(i.id) || c.wentBadIds.includes(i.id));
-  const candidates = state.inventory.filter((i) => !used.includes(i) && !["used", "spoiled", "missing"].includes(i.status));
+  const meal = state.follow.meal;
+  const usedIds = meal.usedIds || [];
+  const used = meal.usedItems && meal.usedItems.length
+    ? meal.usedItems.map((u) => state.inventory.find((i) => i.id === u.id) || { ...u, emoji: u.emoji || "🍽️", fromMeal: true })
+    : state.inventory.filter((i) => usedIds.includes(i.id) || (meal.wentBadIds || []).includes(i.id));
+  const usedSet = new Set(used.map((i) => i.id));
+  const candidates = state.inventory.filter((i) => !usedSet.has(i.id) && !["used", "spoiled", "missing"].includes(i.status));
   const soon = candidates.filter((i) => ["urgent", "soon"].includes(i.urgency));
   const rest = candidates.filter((i) => !soon.includes(i) && i.highRisk);
   return { used, still: soon.concat(rest).slice(0, 3) };
@@ -1819,7 +1880,7 @@ function followUpItems() {
 screens.followUp = () => {
   const F = SIM.followUp;
   const f = state.follow;
-  const r = recipeById(state.cook.recipeId);
+  const r = { name: f.meal.recipeName || (recipeById(f.meal.recipeId) || {}).name || "Your meal" };
   const items = followUpItems();
   const faces = F.tasteOptions.map((o, n) => `
     <button class="face ${f.taste === n ? "on" : ""}" onclick="pickTaste(${n})"><span>${o.face}</span><small>${o.label}</small></button>`).join("");
@@ -1838,20 +1899,25 @@ screens.followUp = () => {
     ${usedRows ? `<div class="quiz-block"><h4>${F.ingredientsQuestion}</h4>${usedRows}</div>` : ""}
     ${stillRows ? `<div class="quiz-block still"><h4>${F.stillHaveTitle}</h4><p class="hint">${F.stillHaveHint}</p>${stillRows}</div>` : ""}
     <textarea id="followComment" placeholder="${escapeHtml(F.commentPlaceholder)}">${escapeHtml(f.comment)}</textarea>
-    <button class="btn primary block" onclick="saveFollowUp()">${F.saveButton}</button>`;
+    <button class="btn primary block" onclick="saveFollowUp()" ${f.saving ? "disabled" : ""}>${f.saving ? "Saving…" : F.saveButton}</button>
+    ${f.meal.id && BACKEND.available ? `<button class="link" onclick="skipFollowUp()">Skip this one</button>` : ""}`;
 };
 
 /* ---- Step 8: Progress (simulated numbers; no money-saved estimates) ---- */
 screens.progress = () => {
   const P = SIM.progress;
   const n = state.progress;
-  const rows = ["itemsUsedBeforeBad", "mealsCookedAtHome", "averageRating"].map((k) => `
-    <div class="progress-tile"><span class="progress-icon">${P.icons[k]}</span>
-      <div><div class="progress-num">${n[k]}</div><div class="progress-label">${P.labels[k]}</div></div><span class="progress-check">✓</span></div>`).join("");
+  const live = BACKEND.available && state.history;
+  const labels = { ...P.labels, mealsCookedAtHome: live ? "Meals cooked with FridgeFit" : P.labels.mealsCookedAtHome, itemsThrownOut: "Items that went bad before you could use them" };
+  const icons = { ...P.icons, itemsThrownOut: "🗑️" };
+  const keys = live ? ["itemsUsedBeforeBad", "mealsCookedAtHome", "itemsThrownOut", "averageRating"] : ["itemsUsedBeforeBad", "mealsCookedAtHome", "averageRating"];
+  const rows = keys.map((k) => `
+    <div class="progress-tile"><span class="progress-icon">${icons[k]}</span>
+      <div><div class="progress-num">${escapeHtml(String(n[k]))}</div><div class="progress-label">${labels[k]}</div></div>${k === "itemsThrownOut" ? "" : `<span class="progress-check">✓</span>`}</div>`).join("");
   return `
-    <div class="done-hero"><h1>${P.title}</h1><p class="muted">${P.subtitle}</p></div>
+    <div class="done-hero"><h1>${P.title}</h1><p class="muted">${live ? "Counted from your own meals and groceries" : P.subtitle}</p></div>
     ${rows}
-    <p class="muted center small-text">${P.simulatedNote}</p>
+    ${live ? "" : `<p class="muted center small-text">${P.simulatedNote}</p>`}
     <div class="note-card">🌱 ${P.encouragement}</div>
     <button class="btn primary block" onclick="keepCooking()">${P.keepCookingButton}</button>`;
 };
@@ -1862,13 +1928,25 @@ function nextDay() {
   go("notification");
 }
 
-function openFollowUp() {
-  state.follow = { taste: null, recipe: [], ingredients: {}, still: {}, comment: "" };
+/* The follow-up for the meal just cooked, or for a meal saved on an earlier visit (`pending`, from the server) */
+function openFollowUp(pending) {
+  const c = state.cook;
+  const meal = pending
+    ? { id: pending.id, recipeId: pending.recipeId, recipeName: pending.recipeName, usedItems: pending.usedItems || [], wentBadIds: [] }
+    : { id: c.mealId, recipeId: c.recipeId, recipeName: recipeById(c.recipeId).name, usedItems: c.usedItems || [], usedIds: c.used || [], wentBadIds: c.wentBadIds || [] };
+  state.follow = { taste: null, recipe: [], ingredients: {}, still: {}, comment: "", meal };
   // Anything the user already threw out while cooking arrives pre-answered as "Went bad"
-  state.inventory.filter((i) => state.cook.wentBadIds.includes(i.id))
-    .forEach((i) => { state.follow.ingredients[i.id] = "Went bad"; });
-  log("Follow-up", "Opened the next-day follow-up");
+  state.inventory.filter((i) => meal.wentBadIds.includes(i.id)).forEach((i) => { state.follow.ingredients[i.id] = "Went bad"; });
+  log("Follow-up", `Opened the follow-up for “${meal.recipeName}”${pending ? " (cooked on an earlier visit)" : ""}`);
   go("followUp");
+}
+
+async function skipFollowUp() {
+  const meal = state.follow.meal;
+  await patchMeal(meal.id, { skipFollowUp: true });
+  state.pendingFollowUp = null;
+  log("Follow-up", `Skipped the follow-up for “${meal.recipeName}”`);
+  keepCooking();
 }
 
 function pickTaste(n) {
@@ -1889,9 +1967,21 @@ function toggleRecipePrompt(n) {
 }
 
 function answerIngredient(id, answer) {
-  const item = state.inventory.find((i) => i.id === id);
+  let item = state.inventory.find((i) => i.id === id);
   state.follow.comment = document.getElementById("followComment").value;
   state.follow.ingredients[id] = answer;
+  if (!item) {
+    // A meal from an earlier visit: the item is already off the list. "Some left" puts it back.
+    const u = (state.follow.meal.usedItems || []).find((x) => x.id === id) || { name: "Leftovers" };
+    if (answer === "Some left") {
+      const back = { ...makeUserItem(u.name, "some", "soon", "Left over after cooking"), id };
+      state.inventory.push(back);
+      log("Inventory", `${u.name}: “Some left”. Back on the list (use within a few days)`);
+    } else {
+      log("Inventory", `${u.name}: “${answer}”${answer === "Went bad" ? " (recorded as spoilage data)" : ""}`);
+    }
+    return render();
+  }
   if (answer === "Went bad") {
     item.status = "spoiled";
     log("Inventory", `${item.name}: “Went bad”. Recorded as spoilage data (estimate was “${item.freshness}”)`);
@@ -1914,18 +2004,55 @@ function answerStill(id, answer) {
   render();
 }
 
-function saveFollowUp() {
+async function saveFollowUp() {
   const f = state.follow;
   const F = SIM.followUp;
   const c = state.cook;
-  const r = recipeById(c.recipeId);
+  const r = recipeById(f.meal.recipeId) || { name: f.meal.recipeName, predictedRating: null };
   f.comment = document.getElementById("followComment").value.trim();
   const taste = f.taste === null ? null : F.tasteOptions[f.taste];
-  log("Feedback", `Follow-up saved: taste ${taste ? taste.label : "not answered"}${taste ? ` (${taste.score}/5 vs predicted ${r.predictedRating})` : ""}; recipe: ${f.recipe.join(", ") || "none"}${f.comment ? `; comment: “${f.comment}”` : ""}`);
-  log("AI", `Learning from feedback: ${taste ? `taste ${taste.score}/5 compared with predicted ${r.predictedRating}` : "no taste rating given"}${f.recipe.includes("Make again") ? "; “Make again”: will suggest this recipe again" : ""}${f.recipe.includes("Took longer") ? "; “Took longer”: will favor quicker recipes" : ""}`);
-  toast(F.thanks);
+  log("Feedback", `Follow-up saved: taste ${taste ? taste.label : "not answered"}; recipe: ${f.recipe.join(", ") || "none"}${f.comment ? `; comment: “${f.comment}”` : ""}`);
+  log("AI", `Learning from feedback: ${taste ? `rated ${taste.score}/5` : "no taste rating given"}${f.recipe.includes("Make again") ? "; “Make again”: will suggest this recipe again" : ""}${f.recipe.includes("Took longer") ? "; “Took longer”: will favor quicker recipes" : ""}`);
 
-  // Simulated progress: the past week's numbers + tonight's results
+  // Live: save it with the meal, then show progress from the person's own history
+  if (BACKEND.available && BACKEND.signedIn) {
+    f.saving = true;
+    render();
+    const nameOf = (id) => ((state.inventory.find((i) => i.id === id) || (f.meal.usedItems || []).find((u) => u.id === id) || {}).name || id);
+    const ok = await patchMeal(f.meal.id, {
+      ...(taste ? { rating: taste.score } : {}),
+      followUp: {
+        taste: taste ? taste.label : null,
+        recipe: f.recipe,
+        ingredients: Object.fromEntries(Object.entries(f.ingredients).map(([id, a]) => [nameOf(id), a])),
+        still: Object.fromEntries(Object.entries(f.still).map(([id, a]) => [nameOf(id), a])),
+        comment: f.comment,
+      },
+    });
+    f.saving = false;
+    if (!ok) { toast("Couldn't save your feedback. Check your connection and try again."); return render(); }
+    state.pendingFollowUp = null;
+    try {
+      const res = await apiFetch(`/api/history?${dayQuery()}`);
+      if (res.ok) applyHistory(await res.json());
+    } catch {}
+    const p = (state.history || {}).progress;
+    if (p) {
+      state.progress = {
+        itemsUsedBeforeBad: p.itemsUsedBeforeBad,
+        mealsCookedAtHome: p.mealsCooked,
+        itemsThrownOut: p.itemsThrownOut,
+        averageRating: p.averageRating == null ? "Not rated yet" : `${p.averageRating.toFixed(1)} / 5`,
+      };
+      log("Progress", `Your progress: ${p.itemsUsedBeforeBad} items used before they went bad, ${p.mealsCooked} meals cooked, ${p.itemsThrownOut} thrown out, average rating ${state.progress.averageRating}`);
+    }
+    go("progress");
+    toast(F.thanks);
+    return;
+  }
+
+  // Plain-file demo: simulated progress, the past week's numbers + tonight's results
+  toast(F.thanks);
   const score = taste ? taste.score : r.predictedRating;
   if (!state.stats) state.stats = { ...SIM.progress.base };
   state.stats.itemsUsedBeforeBad += c.usedBeforeBad.length;
@@ -1943,8 +2070,11 @@ function saveFollowUp() {
 }
 
 function keepCooking() {
-  const id = state.cook.recipeId;
-  if (!state.rejected.includes(id)) state.rejected.push(id);      // cooked tonight, so don't suggest it again right away
+  const id = state.cook && state.cook.recipeId;
+  // Just cooked, so don't suggest it again right away. Live, that's "recently cooked" (it can come back
+  // later, especially if they rated it well); in the demo it's added to rejected as before.
+  if (id && BACKEND.available) state.recentlyCooked = [id, ...(state.recentlyCooked || []).filter((x) => x !== id)].slice(0, 10);
+  else if (id && !state.rejected.includes(id)) state.rejected.push(id);
   state.tonight = null;
   state.home.query = "";
   state.home.chip = null;
@@ -1956,12 +2086,14 @@ function keepCooking() {
 /* =========================== 7. RENDER =========================== */
 function renderAppBar() {
   const setupScreens = ["quizPrefs", "quizTaste", "addGroceries", "receipt", "receiptPhoto", "fridgePhoto", "email", "pasteReceipt", "scanReview", "perishables"];
-  const back = { quizTaste: "quizPrefs", addGroceries: "quizTaste", receipt: "addGroceries", fridgePhoto: "addGroceries", receiptPhoto: "addGroceries", email: "addGroceries", pasteReceipt: "addGroceries", scanReview: "addGroceries", perishables: state.receiptStage === "scanned" ? "receipt" : "addGroceries", recipe: "home" }[state.screen];
+  // After setup, the grocery and taste screens are reached from home, so "back" goes home
+  const done = state.setupDone;
+  const back = { quizPrefs: done ? "home" : null, quizTaste: "quizPrefs", addGroceries: done ? "home" : "quizTaste", receipt: "addGroceries", fridgePhoto: "addGroceries", receiptPhoto: "addGroceries", email: "addGroceries", pasteReceipt: "addGroceries", scanReview: "addGroceries", perishables: done ? "home" : state.receiptStage === "scanned" ? "receipt" : "addGroceries", recipe: "home", progress: "home" }[state.screen];
   document.getElementById("appbar").innerHTML = `
     ${back ? `<button class="back" onclick="go('${back}')" aria-label="Back">‹</button>` : `<span class="back-spacer"></span>`}
     <div class="brand"><span class="leaf">🌿</span>FridgeFit</div>
     ${setupScreens.includes(state.screen) || typeof accountButton !== "function"
-      ? `<span class="appbar-note">${setupScreens.includes(state.screen) ? "Setup" : ""}</span>`
+      ? `<span class="appbar-note">${setupScreens.includes(state.screen) && !done ? "Setup" : ""}</span>`
       : accountButton()}`;
 }
 
