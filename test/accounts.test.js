@@ -211,3 +211,39 @@ test("a skipped follow-up isn't asked again", async () => {
   await updateMeal(store, alice, id, { skipFollowUp: true });
   assert.equal((await history(store, alice, { today: "2026-11-28" })).pendingFollowUp, null);
 });
+
+/* ---------------- Gmail beta access ---------------- */
+import { gmailAccess, requestGmail, listGmailRequests, decideGmail, GMAIL_TESTER_CAP } from "../lib/user-data.js";
+
+test("someone asks for Gmail access, the admin approves, and they see it as approved", async () => {
+  const store = tmpStore();
+  assert.equal(await gmailAccess(store, alice), null);
+  await requestGmail(store, alice, { gmailAddress: " Alice.Cooks@Gmail.com " });
+  assert.deepEqual(await gmailAccess(store, alice).then((a) => [a.status, a.gmailAddress]), ["requested", "alice.cooks@gmail.com"]);
+  const list = await listGmailRequests(store);
+  assert.equal(list.requests[0].signinEmail, "alice@example.com");
+  await decideGmail(store, { userId: alice.id, status: "approved" });
+  assert.equal((await gmailAccess(store, alice)).status, "approved");
+  assert.equal((await listGmailRequests(store)).approvedCount, 1);
+});
+
+test("a bad address is refused, and a decided request can't be changed by the user", async () => {
+  const store = tmpStore();
+  await assert.rejects(requestGmail(store, alice, { gmailAddress: "not an email" }), /Gmail address/);
+  await requestGmail(store, alice, { gmailAddress: "a@gmail.com" });
+  await requestGmail(store, alice, { gmailAddress: "b@gmail.com" });            // still waiting: can fix a typo
+  assert.equal((await gmailAccess(store, alice)).gmailAddress, "b@gmail.com");
+  await decideGmail(store, { userId: alice.id, status: "declined" });
+  await assert.rejects(requestGmail(store, alice, { gmailAddress: "c@gmail.com" }), /full/);
+});
+
+test("approvals stop at Google's 100-tester limit", async () => {
+  const store = tmpStore();
+  const rows = Array.from({ length: GMAIL_TESTER_CAP }, (_, i) => ({ user_id: `u${i}`, gmail_address: `t${i}@gmail.com`, status: "approved" }));
+  await store.insert("gmail_access", rows);
+  await requestGmail(store, bob, { gmailAddress: "bob@gmail.com" });
+  await assert.rejects(decideGmail(store, { userId: bob.id, status: "approved" }), /100 test users/);
+  await decideGmail(store, { userId: "u0", status: "declined" });
+  await decideGmail(store, { userId: bob.id, status: "approved" });
+  assert.equal((await gmailAccess(store, bob)).status, "approved");
+});

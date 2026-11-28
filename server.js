@@ -15,7 +15,10 @@ import {
   authConfigured, pkcePair, googleAuthorizeUrl, sendEmailSignIn, verifyEmailCode, exchangeCode,
   deleteAuthUser, explainAuthError, localUserId,
 } from "./lib/auth.js";
-import { loadMe, saveProfile, syncInventory, syncMarks, logEvent, chargeAI, deleteUserData, addMeal, updateMeal, history } from "./lib/user-data.js";
+import {
+  loadMe, saveProfile, syncInventory, syncMarks, logEvent, chargeAI, deleteUserData, addMeal, updateMeal, history,
+  gmailAccess, requestGmail, listGmailRequests, decideGmail,
+} from "./lib/user-data.js";
 import * as rank from "./lib/rank.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -69,7 +72,7 @@ function status(req) {
   const user = currentUser(req);
   const base = {
     signedIn: !!user,
-    user: user ? { email: user.email, local: !!user.local } : null,
+    user: user ? { email: user.email, local: !!user.local, admin: isAdmin(user) } : null,
     accounts: LOCAL_MODE ? "local" : store && authConfigured() ? "ready" : "not-set-up",
     devLogin: devLoginAllowed(),
   };
@@ -499,24 +502,32 @@ function messageText(message) {
   return (htmlText.length > plainText.length * 1.5 ? htmlText : plainText || htmlText || message.snippet || "").slice(0, 12000);
 }
 
-// Gmail is an invite-only beta until Google verifies the app: only people in GMAIL_BETA_EMAILS
-// (comma-separated, the email they sign in to FridgeFit with) see it. On a laptop, it's always on.
-function gmailAllowed(req) {
+// Gmail is an invite-only beta until Google verifies the app. People request access in the app; the
+// admin adds their Gmail in Google Cloud (Google has no API for that) and approves them on the admin page.
+// GMAIL_BETA_EMAILS (comma-separated sign-in emails) still works as a manual override. On a laptop, it's always on.
+const emailList = (v) => String(v || "").toLowerCase().split(/[\s,;]+/).filter(Boolean);
+const isAdmin = (user) => !!user && !user.local && emailList(process.env.ADMIN_EMAILS).includes(String(user.email).toLowerCase());
+
+async function gmailAllowed(req) {
   if (LOCAL_MODE) return true;
   const user = currentUser(req);
   if (!user) return false;
-  const list = String(process.env.GMAIL_BETA_EMAILS || "").toLowerCase().split(/[\s,;]+/).filter(Boolean);
-  return list.includes(String(user.email).toLowerCase());
+  if (emailList(process.env.GMAIL_BETA_EMAILS).includes(String(user.email).toLowerCase())) return true;
+  if (!store) return false;
+  const access = await gmailAccess(store, user).catch(() => null);
+  return !!access && access.status === "approved";
 }
 
-function gmailStatus(req) {
+async function gmailStatus(req) {
   const token = readToken(req);
-  return { configured: gmailConfigured(), allowed: gmailAllowed(req), connected: !!token, email: token?.email || "" };
+  const user = currentUser(req);
+  const request = user && store && !LOCAL_MODE ? await gmailAccess(store, user).catch(() => null) : null;
+  return { configured: gmailConfigured(), allowed: await gmailAllowed(req), request, connected: !!token, email: token?.email || "" };
 }
 
-function startGmailAuth(req, res) {
+async function startGmailAuth(req, res) {
   if (!gmailConfigured()) return sendHtml(res, 400, "<p>Gmail isn't set up yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (see the README), then restart the app.</p>");
-  if (!gmailAllowed(req)) return sendHtml(res, 403, "<p>Gmail is in an invite-only beta for now. You can still snap a receipt or paste a receipt email.</p>");
+  if (!(await gmailAllowed(req))) return sendHtml(res, 403, "<p>Gmail is in an invite-only beta for now. You can still snap a receipt or paste a receipt email.</p>");
   const state = crypto.randomBytes(16).toString("hex");
   addCookie(req, res, STATE_COOKIE, state, 600);
   const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
@@ -879,13 +890,21 @@ export async function handler(req, res) {
     if (route === "POST /api/receipt") return (await blockedFromAI(req, res)) || (await handleImageStep(req, res, receiptStep));
 
     // Gmail (invite-only beta)
-    if (route === "GET /api/gmail/status") return sendJson(res, 200, gmailStatus(req));
+    if (route === "GET /api/gmail/status") return sendJson(res, 200, await gmailStatus(req));
+    if (route === "POST /api/gmail/request") return await withUser(req, res, (user, body) => requestGmail(store, user, body));
     if (route === "POST /api/gmail/scan") {
-      if (!gmailAllowed(req)) return sendJson(res, 403, { error: "Gmail is in an invite-only beta for now." });
+      if (!(await gmailAllowed(req))) return sendJson(res, 403, { error: "Gmail is in an invite-only beta for now." });
       return (await blockedFromAI(req, res)) || (await handleGmailScan(req, res));
     }
     if (route === "POST /api/gmail/disconnect") return await disconnectGmail(req, res);
-    if (route === "GET /auth/google") return startGmailAuth(req, res);
+    if (route === "GET /auth/google") return await startGmailAuth(req, res);
+
+    // Admin: Gmail beta requests (only for ADMIN_EMAILS)
+    if (route === "GET /api/admin/gmail" || route === "POST /api/admin/gmail") {
+      const user = currentUser(req);
+      if (!isAdmin(user)) return sendJson(res, 404, { error: "Not found" });
+      return await withUser(req, res, (u, body) => (req.method === "GET" ? listGmailRequests(store) : decideGmail(store, body)));
+    }
     if (route === "GET /auth/google/callback") return await finishGmailAuth(req, res);
 
     // The data loop: every tap and piece of feedback

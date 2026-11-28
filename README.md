@@ -51,7 +51,7 @@ Only you can do these, because they need your accounts. Everything else is in th
    - In Email Templates → Magic Link, include `{{ .Token }}` so the email shows the 6-digit code as well as the link. The code lets people sign in when they open the email on a different device.
    - Prefer to skip email entirely? "Continue with Google" works on its own.
 4. **Google sign-in.** In Google Cloud, create an OAuth client (Web application) with the redirect URI `https://YOUR-PROJECT.supabase.co/auth/v1/callback`. Add it in Supabase → Authentication → Providers → Google. Only basic scopes are used, so no Google review is needed. Without a domain, Google's sign-in screen names the Supabase address instead of "FridgeFit".
-5. **Vercel environment variables** (Project → Settings → Environment Variables): `ANTHROPIC_API_KEY`, `SESSION_SECRET` (32+ random characters, required), the Supabase values above, and optionally `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GMAIL_BETA_EMAILS` for the Gmail beta. Use the dev project for Preview and the prod project for Production. The old `APP_PASSCODE` is no longer used.
+5. **Vercel environment variables** (Project → Settings → Environment Variables): `ANTHROPIC_API_KEY`, `SESSION_SECRET` (32+ random characters, required), the Supabase values above, and optionally `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `ADMIN_EMAILS` (your sign-in email) for the Gmail beta. Use the dev project for Preview and the prod project for Production. The old `APP_PASSCODE` is no longer used.
 6. **Recipes.** Run `npm run import-recipes` once against each database. It works with TheMealDB's free test key; they ask publicly released apps to become supporters (`MEALDB_API_KEY`), which is optional. `-- --enrich` tidies steps, times and allergens with Claude (a few dollars of API use, once).
 7. **Shelf life (optional, recommended).** In a browser, download the English FoodKeeper JSON from [catalog.data.gov/dataset/fsis-foodkeeper-data](https://catalog.data.gov/dataset/fsis-foodkeeper-data) and save it as `data/foodkeeper.json`. USDA blocks scripted downloads. Then run `npm run build-shelf-life` and commit `public/lib/shelf-life.js`.
 8. **Spending.** Set a monthly limit in the Anthropic Console.
@@ -59,12 +59,13 @@ Only you can do these, because they need your accounts. Everything else is in th
 
 ### Gmail beta
 
-Reading Gmail uses a "restricted" Google scope. Until Google verifies the app, and an annual third-party security assessment (CASA) is done, it works only for up to 100 test users. Each tester needs to be:
+Reading Gmail uses a "restricted" Google scope. Until Google verifies the app, and an annual third-party security assessment (CASA) is done, it works only for up to 100 test users you add by hand. Google has no API for adding test users, so the app handles everything around that step:
 
-- added in Google Cloud → OAuth consent screen → Test users, and
-- listed in `GMAIL_BETA_EMAILS`.
+1. Anyone signed in sees **Scan Gmail (beta)** on the groceries screen and requests access with the Gmail address they want scanned.
+2. You (an address in `ADMIN_EMAILS`) open your account (👤) → **Gmail beta requests (admin)**. Copy the waiting addresses with one tap and paste them into Google Cloud → Google Auth Platform → Audience → Test users.
+3. Tap **Approved** on each. They see **Connect Gmail** the next time they open the app. **Remove** takes it away again; also remove them in Google Cloud to free the spot.
 
-Google has no API for adding test users, so this step is manual in the Cloud console. Testers are signed out of Gmail every 7 days. Everyone else can paste receipt emails or use photos. Add `https://YOUR-APP.vercel.app/auth/google/callback` as a redirect URI on the Gmail OAuth client.
+`GMAIL_BETA_EMAILS` still works as a manual override. Testers are signed out of Gmail every 7 days. Everyone else can paste receipt emails or use photos. Add `https://YOUR-APP.vercel.app/auth/google/callback` as a redirect URI on the Gmail OAuth client.
 
 Opening Gmail to everyone needs Google's verification, which requires a domain you own (a `vercel.app` address can't be verified), plus a paid yearly security assessment. So on the free setup, Gmail stays an invite-only beta.
 

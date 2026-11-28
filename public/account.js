@@ -75,6 +75,7 @@ async function loadSavedData() {
   state.rejectedReasons = Object.fromEntries((me.marks.rejected || []).map((r) => [r.recipeId, r.reason]));
   ACCOUNT.usage = me.usage;
   applyHistory(me.history);
+  if (typeof refreshGmailStatus === "function") refreshGmailStatus();   // Gmail beta status for this person
   ACCOUNT.saved = snapshots();               // what's on the server now; nothing to save yet
   ACCOUNT.hydrated = true;
   log("Setup", p && p.setupDone
@@ -239,7 +240,7 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 /* =========================== 4. ACCOUNT =========================== */
 
 function accountButton() {
-  if (!BACKEND.signedIn || ["signIn", "loading", "account", "loadError"].includes(state.screen)) return `<span class="appbar-note"></span>`;
+  if (!BACKEND.signedIn || ["signIn", "loading", "account", "loadError", "admin"].includes(state.screen)) return `<span class="appbar-note"></span>`;
   if (BACKEND.user && BACKEND.user.local) return `<span class="appbar-note"></span>`;
   return `<button class="account-btn" onclick="openAccount()" aria-label="Your account">👤</button>`;
 }
@@ -265,6 +266,7 @@ screens.account = () => {
     </div>
     <button class="btn ghost block" onclick="go(state.accountBack || 'home')">Back</button>
     <button class="btn ghost block" onclick="go('quizPrefs')">🍽️ Edit tastes and allergies</button>
+    ${BACKEND.user && BACKEND.user.admin ? `<button class="btn ghost block" onclick="openAdmin()">🛠️ Gmail beta requests (admin)</button>` : ""}
     ${state.history && state.history.progress.mealsCooked ? `<button class="btn ghost block" onclick="openProgress()">📈 Your progress</button>` : ""}
     <button class="btn ghost block" onclick="signOut()">Sign out</button>
 
@@ -324,3 +326,79 @@ async function openProgress() {
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
   window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
 }
+
+/* ======================= ADMIN: Gmail beta requests ======================= */
+/* Only for ADMIN_EMAILS. Google has no API for adding OAuth test users, so approving is two steps:
+   copy the waiting addresses into Google Cloud (Google Auth Platform → Audience → Test users),
+   then tap Approved here. Approved people see "Connect Gmail" the next time they open the app. */
+
+const ADMIN = { list: null, error: "", busy: false };
+
+async function openAdmin() {
+  state.accountBack = "account";
+  go("admin");
+  await loadAdmin();
+}
+
+async function loadAdmin() {
+  try {
+    const res = await apiFetch("/api/admin/gmail");
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    Object.assign(ADMIN, { list: data, error: "" });
+  } catch (error) {
+    ADMIN.error = error.message;
+  }
+  if (state.screen === "admin") render();
+}
+
+async function decideRequest(userId, status) {
+  ADMIN.busy = true;
+  render();
+  try {
+    const res = await apiFetch("/api/admin/gmail", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ userId, status }) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  } catch (error) {
+    toast(error.message);
+  }
+  ADMIN.busy = false;
+  await loadAdmin();
+}
+
+function copyWaiting() {
+  const box = document.getElementById("waitingEmails");
+  if (!box || !box.value) return;
+  box.select();
+  (navigator.clipboard ? navigator.clipboard.writeText(box.value) : Promise.reject()).then(() => toast("Copied. Paste them into Google Cloud's Test users."), () => { document.execCommand("copy"); toast("Copied."); });
+}
+
+screens.admin = () => {
+  const L = ADMIN.list;
+  if (ADMIN.error) return `<h2>Gmail beta</h2><div class="notice warn">${escapeHtml(ADMIN.error)}</div><button class="btn ghost block" onclick="go('account')">Back</button>`;
+  if (!L) return `<h2>Gmail beta</h2><div class="loading-card"><div class="spinner"></div><span>Loading requests…</span></div>`;
+  const waiting = L.requests.filter((r) => r.status === "requested");
+  const when = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "");
+  const row = (r) => `
+    <div class="admin-row">
+      <div class="who">${escapeHtml(r.gmailAddress)}</div>
+      <div class="meta">Signs in as ${escapeHtml(r.signinEmail || "?")} · asked ${when(r.requestedAt)}${r.decidedAt ? ` · decided ${when(r.decidedAt)}` : ""}</div>
+      <div class="row-between"><span class="status ${r.status}">${r.status}</span>
+        <span class="row">
+          ${r.status !== "approved" ? `<button class="btn primary small" onclick="decideRequest('${r.userId}', 'approved')" ${ADMIN.busy ? "disabled" : ""}>Approved</button>` : ""}
+          ${r.status !== "declined" ? `<button class="btn ghost small" onclick="decideRequest('${r.userId}', 'declined')" ${ADMIN.busy ? "disabled" : ""}>${r.status === "approved" ? "Remove" : "Decline"}</button>` : ""}
+        </span></div>
+    </div>`;
+  return `
+    <h2>Gmail beta</h2>
+    <p class="muted">${L.approvedCount} of ${L.cap} tester spots used (Google's limit).</p>
+    ${waiting.length ? `
+      <h3 class="section-label">Waiting (${waiting.length})</h3>
+      <p class="small-text muted">1. Copy these and add them in Google Cloud → Google Auth Platform → Audience → Test users. 2. Tap <b>Approved</b> on each.</p>
+      <textarea id="waitingEmails" class="copy-box" readonly>${escapeHtml(waiting.map((r) => r.gmailAddress).join(", "))}</textarea>
+      <button class="btn ghost block" onclick="copyWaiting()">📋 Copy all waiting addresses</button>
+      ${waiting.map(row).join("")}` : `<div class="notice">No one is waiting.</div>`}
+    ${L.requests.some((r) => r.status !== "requested") ? `<h3 class="section-label">Decided</h3>${L.requests.filter((r) => r.status !== "requested").map(row).join("")}` : ""}
+    <p class="small-text muted">Removing someone here hides Gmail in their app. Also remove them from Google Cloud's test users to free the spot.</p>
+    <button class="btn ghost block" onclick="go('account')">Back</button>`;
+};

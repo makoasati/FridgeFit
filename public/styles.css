@@ -510,3 +510,12 @@ a.btn.block { display: flex; }
 
 /* Live app: the testing log is hidden (add ?debug=1 to the address to see it) */
 body.no-log .log-panel, body.no-log .log-toggle { display: none !important; }
+.text-input { width: 100%; padding: 12px 14px; border: 1.5px solid var(--line); border-radius: 12px; font: inherit; font-size: 16px; background: #fff; color: var(--ink); margin: 4px 0 8px; }
+.text-input:focus { outline: none; border-color: var(--green); }
+/* admin page */
+.admin-row { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin-bottom: 8px; }
+.admin-row .who { font-weight: 600; word-break: break-all; }
+.admin-row .meta { font-size: 12px; color: var(--muted); margin: 2px 0 8px; }
+.admin-row .status { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; }
+.admin-row .status.requested { color: #a8521a; } .admin-row .status.approved { color: var(--green); } .admin-row .status.declined { color: var(--red); }
+.copy-box { width: 100%; min-height: 70px; font: 13px ui-monospace, monospace; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }

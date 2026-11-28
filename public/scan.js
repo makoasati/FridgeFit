@@ -687,3 +687,58 @@ function photoSummary() {
   const left = s.unanswered ? ` ${s.unanswered} question${s.unanswered === 1 ? " was" : "s were"} skipped. You can add ${s.unanswered === 1 ? "it" : "them"} by hand when you review your list.` : "";
   return `<div class="notice">${icon} ${parts.join(", ")}${tail ? `: ${tail}` : ""}.${left}</div>`;
 }
+
+/* ------------------------- Gmail beta: asking for access ------------------------- */
+/* Gmail reading is limited by Google to 100 testers the app's owner adds by hand (there's no API for it).
+   People who aren't approved yet can ask from here; the owner approves them on the admin page. */
+
+function gmailRequestCard() {
+  if (!GMAIL.configured) return "";
+  const r = GMAIL.request;
+  if (r && r.status === "declined") return "";
+  const requested = r && r.status === "requested";
+  return `
+  <button class="option-card ${requested ? "is-done" : ""}" onclick="${requested ? "toast('Your request is in. Gmail appears here once it’s approved.')" : "go('gmailRequest')"}">
+    <span class="option-icon">📧</span>
+    <span><b>${requested ? "Gmail access requested" : "Scan Gmail (beta)"}</b>
+      <small>${requested ? `For ${escapeHtml(r.gmailAddress)}. Until it's on, paste receipt emails instead.` : "Read-only, grocery receipts only. Ask to join the small beta."}</small></span>
+    <span class="badge light">${requested ? "Pending" : "Beta"}</span>
+  </button>`;
+}
+
+screens.gmailRequest = () => {
+  const s = state.gmailRequest || {};
+  const email = BACKEND.user && /@(gmail|googlemail)\.com$/i.test(BACKEND.user.email) ? BACKEND.user.email : "";
+  return `
+    <h2>Join the Gmail beta</h2>
+    <p class="muted">FridgeFit can read grocery receipts and orders straight from Gmail. Google limits this to a small group of testers while the app waits for Google's review, so we turn it on for people one by one.</p>
+    <div class="expect-card">
+      <div class="expect-row"><span class="expect-icon">🔒</span><div><b>Read-only.</b><span>We can't send, delete or change anything. You can disconnect any time.</span></div></div>
+      <div class="expect-row"><span class="expect-icon">🧾</span><div><b>Only grocery receipts.</b><span>We search the last 3 weeks for grocery receipts and orders, and read only those.</span></div></div>
+    </div>
+    <label class="field-label" for="gmailAddress">Which Gmail address should we scan?</label>
+    <input id="gmailAddress" class="text-input" type="email" inputmode="email" autocomplete="email" placeholder="you@gmail.com" value="${escapeHtml(s.address || email)}">
+    ${s.error ? `<p class="error-text">${escapeHtml(s.error)}</p>` : ""}
+    <button class="btn primary block" onclick="sendGmailRequest()" ${s.busy ? "disabled" : ""}>${s.busy ? "Sending…" : "Request access"}</button>
+    <p class="small-text muted">It usually takes a day or two. Until then, paste receipt emails or snap a receipt.</p>
+    <button class="link" onclick="go('addGroceries')">Back</button>`;
+};
+
+async function sendGmailRequest() {
+  const address = (document.getElementById("gmailAddress") || {}).value.trim();
+  state.gmailRequest = { address, busy: true, error: "" };
+  render();
+  try {
+    const res = await apiFetch("/api/gmail/request", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ gmailAddress: address }) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    log("Setup", `Requested Gmail beta access for ${address}`);
+    state.gmailRequest = null;
+    await refreshGmailStatus();
+    go("addGroceries");
+    toast("Request sent. Gmail will appear here once it's approved.");
+  } catch (error) {
+    state.gmailRequest = { address, busy: false, error: error.message };
+    render();
+  }
+}
