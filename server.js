@@ -10,12 +10,22 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
 import { pickTonightRecipes, detectPhotoItems, readReceipt } from "./ai.js";
+import { createStore, supabaseConfigured } from "./lib/store.js";
+import {
+  authConfigured, pkcePair, googleAuthorizeUrl, sendEmailSignIn, verifyEmailCode, exchangeCode,
+  deleteAuthUser, explainAuthError, localUserId,
+} from "./lib/auth.js";
+import { loadMe, saveProfile, syncInventory, syncMarks, logEvent, chargeAI, deleteUserData } from "./lib/user-data.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const envFile = path.join(here, ".env");
 if (fs.existsSync(envFile)) process.loadEnvFile(envFile);
 
 const ON_VERCEL = !!process.env.VERCEL;
+// On a laptop without Supabase, there's one implicit person and data goes to data/local-db.json.
+// Hosted, Supabase is required: without it there's nowhere to keep anyone's data.
+const LOCAL_MODE = !ON_VERCEL && !authConfigured();
+const store = ON_VERCEL && !supabaseConfigured() ? null : createStore({ file: path.join(here, "data", "local-db.json") });
 const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC_DIR = path.join(here, "public");
 const LOG_DIR = path.join(here, "logs");
@@ -30,26 +40,44 @@ function readConfig() {
 
 const hasKey = () => (process.env.ANTHROPIC_API_KEY || "").trim().length > 0;
 
-/* ------------------------------ passcode ------------------------------ */
-// If APP_PASSCODE is set (do this on the hosted version), the AI only runs for requests that send it.
-// Without it, anyone with the link could spend your API credits.
+/* ------------------------------ accounts ------------------------------ */
+// The real AI needs a signed-in person, and each person gets a daily number of AI requests
+// (aiDailyLimit in config.json), so nobody with the link can run up the bill.
 
-function unlocked(req) {
-  const code = (process.env.APP_PASSCODE || "").trim();
-  if (!code) return true;
-  const sent = String(req.headers["x-fridgefit-passcode"] || "");
-  const a = crypto.createHash("sha256").update(sent).digest();
-  const b = crypto.createHash("sha256").update(code).digest();
-  return crypto.timingSafeEqual(a, b);
+const SESSION_COOKIE = "ff_session";
+const PKCE_COOKIE = "ff_pkce";
+const SESSION_DAYS = 30;
+const LOCAL_USER = { id: localUserId("laptop@fridgefit.local"), email: "you (on this laptop)", local: true };
+
+function currentUser(req) {
+  const raw = cookies(req)[SESSION_COOKIE];
+  const s = raw ? unseal(raw) : null;
+  if (s && s.id && s.exp > Date.now()) return { id: s.id, email: s.email };
+  if (LOCAL_MODE) return LOCAL_USER;
+  return null;
 }
+
+function startSession(req, res, user) {
+  addCookie(req, res, SESSION_COOKIE, seal({ id: user.id, email: user.email, exp: Date.now() + SESSION_DAYS * 864e5 }), SESSION_DAYS * 86400);
+}
+
+const dailyLimit = () => Number(readConfig().aiDailyLimit) || 40;
 
 function status(req) {
   const config = readConfig();
-  if (config.useSimulatedAI) return { mode: "simulated", reason: "useSimulatedAI is true in config.json", model: null };
-  if (!hasKey()) return { mode: "simulated", reason: "No API key set", model: null };
-  if (!unlocked(req)) return { mode: "simulated", reason: "Passcode needed for the real AI", model: null, locked: true };
-  return { mode: "real", model: config.model, provider: config.provider };
+  const user = currentUser(req);
+  const base = {
+    signedIn: !!user,
+    user: user ? { email: user.email, local: !!user.local } : null,
+    accounts: LOCAL_MODE ? "local" : store && authConfigured() ? "ready" : "not-set-up",
+    devLogin: devLoginAllowed(),
+  };
+  if (config.useSimulatedAI) return { ...base, mode: "simulated", reason: "useSimulatedAI is true in config.json", model: null };
+  if (!hasKey()) return { ...base, mode: "simulated", reason: "No API key set", model: null };
+  return { ...base, mode: "real", model: config.model, provider: config.provider };
 }
+
+const devLoginAllowed = () => !ON_VERCEL && process.env.DEV_LOGIN === "1";
 
 /* ------------------------------ logging ------------------------------ */
 
@@ -225,7 +253,13 @@ const DEFAULT_GMAIL_QUERY = 'newer_than:21d (receipt OR order OR "order confirma
 
 const gmailConfigured = () => !!(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
 const redirectUri = (req) => `${siteOrigin(req)}/auth/google/callback`;
-const cookieKey = () => crypto.createHash("sha256").update(process.env.SESSION_SECRET || process.env.GOOGLE_CLIENT_SECRET || "fridgefit").digest();
+// Seals the session and Gmail cookies. Hosted, a real SESSION_SECRET is required: with a guessable
+// key anyone could forge a session cookie. On a laptop a fixed fallback is fine.
+const cookieKey = () => {
+  const secret = (process.env.SESSION_SECRET || "").trim();
+  if (ON_VERCEL && secret.length < 32) throw new Error("SESSION_SECRET must be set (32+ characters) in the Vercel environment variables.");
+  return crypto.createHash("sha256").update(secret || "fridgefit-laptop-only").digest();
+};
 
 function seal(obj) {
   const iv = crypto.randomBytes(12);
@@ -307,13 +341,24 @@ function messageText(message) {
   return (htmlText.length > plainText.length * 1.5 ? htmlText : plainText || htmlText || message.snippet || "").slice(0, 12000);
 }
 
+// Gmail is an invite-only beta until Google verifies the app: only people in GMAIL_BETA_EMAILS
+// (comma-separated, the email they sign in to FridgeFit with) see it. On a laptop, it's always on.
+function gmailAllowed(req) {
+  if (LOCAL_MODE) return true;
+  const user = currentUser(req);
+  if (!user) return false;
+  const list = String(process.env.GMAIL_BETA_EMAILS || "").toLowerCase().split(/[\s,;]+/).filter(Boolean);
+  return list.includes(String(user.email).toLowerCase());
+}
+
 function gmailStatus(req) {
   const token = readToken(req);
-  return { configured: gmailConfigured(), connected: !!token, email: token?.email || "" };
+  return { configured: gmailConfigured(), allowed: gmailAllowed(req), connected: !!token, email: token?.email || "" };
 }
 
 function startGmailAuth(req, res) {
   if (!gmailConfigured()) return sendHtml(res, 400, "<p>Gmail isn't set up yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (see the README), then restart the app.</p>");
+  if (!gmailAllowed(req)) return sendHtml(res, 403, "<p>Gmail is in an invite-only beta for now. You can still snap a receipt or paste a receipt email.</p>");
   const state = crypto.randomBytes(16).toString("hex");
   addCookie(req, res, STATE_COOKIE, state, 600);
   const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
@@ -456,31 +501,218 @@ pre{background:#f6f6f6;padding:12px;overflow:auto;font-size:12px;white-space:pre
 <h1>FridgeFit log</h1><p>${lines.length} entries, newest first. File: logs/ai-log.jsonl. <a href="/log">Refresh</a></p>${items || "<p>No entries yet.</p>"}`);
 }
 
-/* ------------------------------ routes ------------------------------ */
+/* ------------------------------ sign-in ------------------------------ */
 
-function needsRealAI(req, res) {
-  const s = status(req);
-  if (s.mode === "real") return false;
-  sendJson(res, s.locked ? 401 : 409, { error: `Real AI is off: ${s.reason}` });
-  return true;
+const callbackUrl = (req) => `${siteOrigin(req)}/auth/callback`;
+const validEmail = (e) => /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,}$/.test(e);
+
+function redirect(res, location) {
+  res.statusCode = 302;
+  res.setHeader("Location", location);
+  res.end();
 }
+
+const signInPage = (title, text) => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${title}</title><body style="font:16px system-ui,sans-serif;padding:32px;max-width:520px;margin:auto"><h2>${title}</h2><p>${text}</p>
+<p><a href="/">Back to FridgeFit</a></p>`;
+
+function requireAccounts(res) {
+  if (LOCAL_MODE || (store && authConfigured())) return true;
+  sendJson(res, 503, { error: "Accounts aren't set up on this server yet (Supabase keys are missing)." });
+  return false;
+}
+
+function startGoogleSignIn(req, res) {
+  if (!requireAccounts(res)) return;
+  const { verifier, challenge } = pkcePair();
+  addCookie(req, res, PKCE_COOKIE, seal({ verifier, exp: Date.now() + 600_000 }), 600);
+  redirect(res, googleAuthorizeUrl({ redirectTo: callbackUrl(req), challenge }));
+}
+
+async function startEmailSignIn(req, res) {
+  if (!requireAccounts(res)) return;
+  const email = String((await readBody(req)).email || "").trim().toLowerCase();
+  if (!validEmail(email)) return sendJson(res, 400, { error: "That doesn't look like an email address." });
+  const { verifier, challenge } = pkcePair();
+  try {
+    await sendEmailSignIn({ email, redirectTo: callbackUrl(req), challenge });
+    addCookie(req, res, PKCE_COOKIE, seal({ verifier, exp: Date.now() + 3_600_000 }), 3600);
+    writeLog({ type: "auth", event: "email_sent" });
+    sendJson(res, 200, { ok: true });
+  } catch (error) {
+    writeLog({ type: "auth", event: "email_error", error: error.message });
+    sendJson(res, error.status === 429 ? 429 : 400, { error: explainAuthError(error) });
+  }
+}
+
+async function verifyEmailSignIn(req, res) {
+  if (!requireAccounts(res)) return;
+  const body = await readBody(req);
+  const email = String(body.email || "").trim().toLowerCase();
+  const code = String(body.code || "").replace(/\s+/g, "");
+  if (!validEmail(email) || !/^\d{6,10}$/.test(code)) return sendJson(res, 400, { error: "Type the code from the email (digits only)." });
+  try {
+    const user = await verifyEmailCode({ email, token: code });
+    startSession(req, res, user);
+    addCookie(req, res, PKCE_COOKIE, "", 0);
+    writeLog({ type: "auth", event: "signed_in", provider: "email_code" });
+    sendJson(res, 200, { ok: true, user: { email: user.email } });
+  } catch (error) {
+    sendJson(res, 400, { error: explainAuthError(error) });
+  }
+}
+
+// Google and the email link both come back here with ?code=
+async function finishSignIn(req, res) {
+  const params = new URL(req.url, "http://localhost").searchParams;
+  const pkce = cookies(req)[PKCE_COOKIE] ? unseal(cookies(req)[PKCE_COOKIE]) : null;
+  addCookie(req, res, PKCE_COOKIE, "", 0);
+  if (params.get("error")) {
+    return sendHtml(res, 400, signInPage("Not signed in", `The sign-in was cancelled or failed (${String(params.get("error_description") || params.get("error")).slice(0, 200)}). Try again.`));
+  }
+  if (!params.get("code")) return redirect(res, "/");
+  if (!pkce || pkce.exp < Date.now()) {
+    return sendHtml(res, 400, signInPage("Almost there",
+      "This link was opened on a different device or browser from the one you started on. Go back to FridgeFit where you typed your email and enter the 6-digit code from the same email instead."));
+  }
+  try {
+    const user = await exchangeCode({ code: params.get("code"), verifier: pkce.verifier });
+    startSession(req, res, user);
+    writeLog({ type: "auth", event: "signed_in", provider: user.provider });
+    redirect(res, "/");
+  } catch (error) {
+    sendHtml(res, 400, signInPage("Not signed in", explainAuthError(error)));
+  }
+}
+
+async function signOut(req, res) {
+  addCookie(req, res, SESSION_COOKIE, "", 0);
+  addCookie(req, res, GMAIL_COOKIE, "", 0);   // on a shared device, signing out also forgets Gmail
+  sendJson(res, 200, { ok: true });
+}
+
+// Dev-only: sign in as any email without a real email, for automated tests. Never on Vercel.
+async function devLogin(req, res) {
+  if (!devLoginAllowed()) return sendJson(res, 404, { error: "Not found" });
+  const email = String(new URL(req.url, "http://localhost").searchParams.get("email") || "tester@fridgefit.local").toLowerCase();
+  let id = localUserId(email);
+  if (supabaseConfigured()) id = await devFindOrCreateUser(email);
+  startSession(req, res, { id, email });
+  redirect(res, "/");
+}
+
+async function devFindOrCreateUser(email) {
+  const base = process.env.SUPABASE_URL.replace(/\/+$/, "") + "/auth/v1/admin/users";
+  const key = (process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY).trim();
+  const headers = { apikey: key, ...(key.startsWith("eyJ") ? { Authorization: `Bearer ${key}` } : {}), "Content-Type": "application/json" };
+  const created = await fetch(base, { method: "POST", headers, body: JSON.stringify({ email, email_confirm: true }) });
+  if (created.ok) return (await created.json()).id;
+  const list = await (await fetch(`${base}?per_page=1000`, { headers })).json();
+  const hit = (list.users || []).find((u) => (u.email || "").toLowerCase() === email);
+  if (!hit) throw new Error(`Couldn't create or find the dev user ${email}.`);
+  return hit.id;
+}
+
+/* ------------------------------ account data ------------------------------ */
+
+// Returns the signed-in person, or sends 401/503 and returns null
+function requireUser(req, res) {
+  if (!store) { sendJson(res, 503, { error: "Accounts aren't set up on this server yet." }); return null; }
+  const user = currentUser(req);
+  if (!user) { sendJson(res, 401, { error: "Please sign in.", signIn: true }); return null; }
+  return user;
+}
+
+async function withUser(req, res, fn) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  try {
+    sendJson(res, 200, await fn(user, req.method === "GET" || req.method === "DELETE" ? {} : await readBody(req)));
+  } catch (error) {
+    writeLog({ type: "data_error", path: req.url, error: error.message });
+    sendJson(res, error.status || 500, { error: error.status ? error.message : "Couldn't save that. Check your connection and try again." });
+  }
+}
+
+async function deleteAccount(req, res) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const token = readToken(req);
+  if (token?.refresh_token || token?.access_token) {
+    await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(token.refresh_token || token.access_token)}`, { method: "POST" }).catch(() => {});
+  }
+  await deleteUserData(store, user);
+  if (supabaseConfigured() && !user.local) await deleteAuthUser({ userId: user.id });
+  addCookie(req, res, SESSION_COOKIE, "", 0);
+  addCookie(req, res, GMAIL_COOKIE, "", 0);
+  writeLog({ type: "auth", event: "account_deleted" });
+  sendJson(res, 200, { ok: true });
+}
+
+/* ------------------------------ AI gate ------------------------------ */
+
+// Every AI step goes through here: real AI on, signed in, and under today's limit.
+// Returns true when it already sent the response (blocked).
+async function blockedFromAI(req, res) {
+  const s = status(req);
+  if (s.mode !== "real") { sendJson(res, 409, { error: `Real AI is off: ${s.reason}` }); return true; }
+  const user = requireUser(req, res);
+  if (!user) return true;
+  const usage = await chargeAI(store, user, dailyLimit());
+  if (!usage.allowed) {
+    writeLog({ type: "ai_limit", limit: usage.limit });
+    sendJson(res, 429, { error: `You've used today's ${usage.limit} AI requests. They reset at midnight UTC.`, limitReached: true, limit: usage.limit });
+    return true;
+  }
+  return false;
+}
+
+/* ------------------------------ routes ------------------------------ */
 
 export async function handler(req, res) {
   try {
     const { pathname } = new URL(req.url, "http://localhost");
     const route = `${req.method} ${pathname}`;
     if (route === "GET /api/status") return sendJson(res, 200, status(req));
-    if (route === "POST /api/tonight") return needsRealAI(req, res) || (await handleTonight(req, res));
-    if (route === "POST /api/photo") return needsRealAI(req, res) || (await handleImageStep(req, res, photoStep));
-    if (route === "POST /api/receipt") return needsRealAI(req, res) || (await handleImageStep(req, res, receiptStep));
+
+    // Sign-in (Google sign-in is /auth/signin/google; /auth/google is the separate Gmail connection)
+    if (route === "GET /auth/signin/google") return startGoogleSignIn(req, res);
+    if (route === "POST /auth/email") return await startEmailSignIn(req, res);
+    if (route === "POST /auth/email/verify") return await verifyEmailSignIn(req, res);
+    if (route === "GET /auth/callback") return await finishSignIn(req, res);
+    if (route === "POST /auth/logout") return await signOut(req, res);
+    if (route === "GET /auth/dev-login") return await devLogin(req, res);
+
+    // The person's saved data
+    if (route === "GET /api/me") return await withUser(req, res, (user) => loadMe(store, user, { limit: dailyLimit() }));
+    if (route === "PUT /api/profile") return await withUser(req, res, (user, body) => saveProfile(store, user, body));
+    if (route === "PUT /api/inventory") return await withUser(req, res, (user, body) => syncInventory(store, user, body));
+    if (route === "PUT /api/marks") return await withUser(req, res, (user, body) => syncMarks(store, user, body));
+    if (route === "DELETE /api/account") return await deleteAccount(req, res);
+
+    // AI steps
+    if (route === "POST /api/tonight") return (await blockedFromAI(req, res)) || (await handleTonight(req, res));
+    if (route === "POST /api/photo") return (await blockedFromAI(req, res)) || (await handleImageStep(req, res, photoStep));
+    if (route === "POST /api/receipt") return (await blockedFromAI(req, res)) || (await handleImageStep(req, res, receiptStep));
+
+    // Gmail (invite-only beta)
     if (route === "GET /api/gmail/status") return sendJson(res, 200, gmailStatus(req));
-    if (route === "POST /api/gmail/scan") return needsRealAI(req, res) || (await handleGmailScan(req, res));
+    if (route === "POST /api/gmail/scan") {
+      if (!gmailAllowed(req)) return sendJson(res, 403, { error: "Gmail is in an invite-only beta for now." });
+      return (await blockedFromAI(req, res)) || (await handleGmailScan(req, res));
+    }
     if (route === "POST /api/gmail/disconnect") return await disconnectGmail(req, res);
     if (route === "GET /auth/google") return startGmailAuth(req, res);
     if (route === "GET /auth/google/callback") return await finishGmailAuth(req, res);
+
+    // The data loop: every tap and piece of feedback
     if (route === "POST /api/log") {
       const body = await readBody(req);
-      writeLog({ type: "ui_event", event: String(body.type || "event").slice(0, 40), message: String(body.message || "").slice(0, 4000) });
+      const type = String(body.type || "event").slice(0, 40);
+      const message = String(body.message || "").slice(0, 4000);
+      writeLog({ type: "ui_event", event: type, message: ON_VERCEL ? undefined : message });
+      const user = currentUser(req);
+      if (store && user) await logEvent(store, user, { type, message }).catch((e) => writeLog({ type: "data_error", error: e.message }));
       return sendJson(res, 200, { ok: true });
     }
     if (route === "GET /log") return serveLogPage(res);
@@ -496,9 +728,12 @@ export async function handler(req, res) {
 const runDirectly = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (runDirectly) {
   http.createServer(handler).listen(PORT, "127.0.0.1", () => {
-    const s = status({ headers: { "x-fridgefit-passcode": process.env.APP_PASSCODE || "" } });
+    const s = status({ headers: {} });
     console.log(`FridgeFit is running at http://localhost:${PORT}`);
     console.log(s.mode === "real" ? `AI: real (${s.model})` : `AI: simulated (${s.reason})`);
+    console.log(LOCAL_MODE
+      ? "Accounts: laptop mode (one person, saved to data/local-db.json)"
+      : `Accounts: Supabase${supabaseConfigured() ? "" : " auth only — database keys missing"}${devLoginAllowed() ? " · dev login on at /auth/dev-login" : ""}`);
     console.log(`Gmail: ${gmailConfigured() ? "ready to connect" : "not set up (see README)"}`);
     console.log(`Log: http://localhost:${PORT}/log   (file: logs/ai-log.jsonl)`);
     console.log("Press Ctrl+C to stop.");

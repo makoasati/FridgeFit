@@ -466,3 +466,28 @@ textarea { font: inherit; font-size: 14px; border: 1.5px solid var(--line); bord
 .write-in input { flex: 1; min-width: 0; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; font-size: 14px; background: #fff; }
 .chips.one-line { flex-wrap: nowrap; }
 .chips.one-line .chip { flex: 1 1 0; min-width: 0; padding-left: 6px; padding-right: 6px; text-align: center; white-space: nowrap; }
+
+/* ---------- accounts: sign-in and account screens ---------- */
+.sign-in { display: flex; flex-direction: column; gap: 10px; }
+.sign-in .welcome-art { margin-bottom: 0; }
+.field-label { font-size: 13px; font-weight: 600; color: var(--muted); margin-top: 4px; }
+.sign-in input, .account-screen input, #deleteConfirm {
+  width: 100%; padding: 12px 14px; border: 1.5px solid var(--line); border-radius: 12px;
+  font: inherit; font-size: 16px; background: #fff; color: var(--ink);
+}
+.sign-in input:focus, #deleteConfirm:focus { outline: none; border-color: var(--green); }
+.btn.google { display: flex; align-items: center; justify-content: center; gap: 10px; background: #fff; color: var(--ink);
+  border: 1.5px solid var(--line); text-decoration: none; }
+.btn.google:hover { border-color: #c9c4b8; }
+.or-divider { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; margin: 4px 0; }
+.or-divider::before, .or-divider::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.legal-links a { color: var(--green); }
+.account-btn { width: 44px; height: 36px; border: none; background: none; font-size: 22px; text-align: right; padding: 0; cursor: pointer; }
+.account-card { display: flex; flex-direction: column; gap: 10px; padding: 14px; margin-bottom: 12px;
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
+.row-between { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.row-between b { text-align: right; word-break: break-all; }
+.btn.danger { background: var(--red); color: #fff; }
+.btn.danger-ghost { background: #fff; color: var(--red); border: 1.5px solid var(--red-soft); }
+a.btn { text-decoration: none; text-align: center; display: inline-flex; align-items: center; justify-content: center; }
+a.btn.block { display: flex; }

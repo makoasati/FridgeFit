@@ -15,7 +15,8 @@
 
 /* =========================== 1. STATE =========================== */
 const state = {
-  screen: "welcome",
+  screen: "loading",         // account.js moves on once it knows who is signed in
+  setupDone: false,          // saved with the profile; true once the first grocery list is confirmed
   prefs: { cuisines: [], dislikes: [], allergies: [], skill: null, time: null, budget: null, custom: { cuisines: [], allergies: [] } },
   tasteAnswers: {},          // example recipe id -> "yes" | "no"
   quizError: false,
@@ -56,52 +57,32 @@ const state = {
   stats: null,               // running totals: starts from the simulated past week, grows with every meal
 };
 
-/* Local backend (server.js). When the app is opened through it, tonight's recipes come from a
-   real AI model and every log entry is also saved to logs/ai-log.jsonl. Opened as a plain file,
-   everything stays simulated. */
-const BACKEND = { available: false, mode: "simulated", model: null, reason: "", locked: false };
+/* The backend (server.js): real AI, accounts and saved data. Opened as a plain file, everything stays
+   simulated and nothing is saved. account.js loads the person's data and decides the first screen. */
+const BACKEND = { available: false, mode: "simulated", model: null, reason: "", signedIn: false, user: null, accounts: null, devLogin: false };
 
-/* Every call to the backend goes through here. On the hosted version the AI is behind a passcode,
-   which the user enters once; it's kept in this browser and sent with each request. */
+/* Every call to the backend goes through here. The session is an HTTP-only cookie, so there's
+   nothing to attach. A 401 means the session ended, so account.js sends the person to sign in. */
 function apiFetch(url, options = {}) {
-  const headers = { ...(options.headers || {}) };
-  const code = localStorage.getItem("fridgefitPasscode");
-  if (code) headers["x-fridgefit-passcode"] = code;
-  return fetch(url, { ...options, headers });
+  return fetch(url, { credentials: "same-origin", ...options }).then((res) => {
+    if (res.status === 401 && typeof onSignedOut === "function") onSignedOut();
+    return res;
+  });
 }
 
+/* Is the AI on, and who is signed in? */
 function loadBackendStatus() {
-  if (!location.protocol.startsWith("http")) return Promise.resolve();
-  return apiFetch("/api/status")
+  if (!location.protocol.startsWith("http")) return Promise.resolve(null);
+  return fetch("/api/status", { credentials: "same-origin" })
     .then((r) => r.json())
     .then((s) => {
-      Object.assign(BACKEND, { available: true, mode: s.mode, model: s.model, reason: s.reason || "", locked: !!s.locked });
-      log("AI", s.mode === "real" ? `Real AI is on (${s.model})` : `Simulated AI (${s.reason})`);
-      render();
+      Object.assign(BACKEND, {
+        available: true, mode: s.mode, model: s.model, reason: s.reason || "",
+        signedIn: !!s.signedIn, user: s.user, accounts: s.accounts, devLogin: !!s.devLogin,
+      });
+      return s;
     })
-    .catch(() => {});
-}
-loadBackendStatus();
-
-function unlockWithPasscode() {
-  const input = document.getElementById("passcodeInput");
-  const code = (input ? input.value : "").trim();
-  if (!code) return toast("Type the passcode first.");
-  localStorage.setItem("fridgefitPasscode", code);
-  loadBackendStatus().then(() => { if (BACKEND.locked) toast("That passcode didn't work. Check it and try again."); });
-}
-
-function passcodeCard() {
-  if (!BACKEND.locked) return "";
-  return `
-    <div class="question-card">
-      <div class="q-title">🔒 Real AI is locked</div>
-      <p class="q-text">Enter the class passcode to use the real AI. Without it, the app runs with simulated answers.</p>
-      <div class="answer-row">
-        <input id="passcodeInput" type="password" placeholder="Passcode" onkeydown="if (event.key === 'Enter') unlockWithPasscode()">
-        <button class="btn primary small" onclick="unlockWithPasscode()">Unlock</button>
-      </div>
-    </div>`;
+    .catch(() => null);
 }
 
 /* ======================== 2. ON-SCREEN LOG ======================== */
@@ -498,6 +479,10 @@ function setupProgress(step) {
 /* =========================== 5. SCREENS =========================== */
 const screens = {};
 
+/* ---- While account.js finds out who is signed in ---- */
+screens.loading = () => `
+  <div class="welcome"><div class="welcome-art">🥬🍅🍗</div><p class="muted center">Loading your kitchen…</p></div>`;
+
 /* ---- Step 1a: Welcome + honest expectations ---- */
 screens.welcome = () => `
   <div class="welcome">
@@ -506,7 +491,6 @@ screens.welcome = () => `
     <p class="lead">Recipes you'll actually want to make from what you already have, starting with what's about to go bad.</p>
     <h3 class="section-label">Before we start</h3>
     ${expectationCard("both")}
-    ${passcodeCard()}
     <p class="muted center">Setup takes about 2 minutes and only happens once.</p>
     <button class="btn primary block" onclick="startSetup()">Get started</button>
   </div>`;
@@ -1191,6 +1175,7 @@ function removeItem(id) {
 }
 
 function savePerishables() {
+  state.setupDone = true;
   state.inventory.forEach((i) => { if (i.status === "detected") i.status = "confirmed"; });
   log("Setup", `Setup complete. Saved preferences and ${state.inventory.length} perishables: ${state.inventory.map((i) => `${i.name} (${i.freshness})`).join("; ")}`);
   showTonight("Home opened");
@@ -1831,7 +1816,9 @@ function renderAppBar() {
   document.getElementById("appbar").innerHTML = `
     ${back ? `<button class="back" onclick="go('${back}')" aria-label="Back">‹</button>` : `<span class="back-spacer"></span>`}
     <div class="brand"><span class="leaf">🌿</span>FridgeFit</div>
-    <span class="appbar-note">${setupScreens.includes(state.screen) ? "Setup" : ""}</span>`;
+    ${setupScreens.includes(state.screen) || typeof accountButton !== "function"
+      ? `<span class="appbar-note">${setupScreens.includes(state.screen) ? "Setup" : ""}</span>`
+      : accountButton()}`;
 }
 
 function render(opts = {}) {
@@ -1840,6 +1827,7 @@ function render(opts = {}) {
   renderAppBar();
   screenEl.innerHTML = `<div class="screen-inner">${screens[state.screen]()}</div>`;
   screenEl.scrollTop = keepScroll;
+  if (typeof afterRender === "function") afterRender();   // account.js: save whatever changed
 }
 
 /* Start */
