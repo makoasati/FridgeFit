@@ -70,14 +70,15 @@ const receiptDays = { fridgeLifeMin: { type: "integer" }, fridgeLifeMax: { type:
 
 export const TONIGHT_PROMPT = `You pick tonight's dinner recipes inside FridgeFit, an app that helps busy people cook with what they already have, starting with food that is about to go bad.
 
-You get the user's perishables (with estimated freshness), their quiz answers, the example dishes they said Yes or No to, and a catalog of recipes. Each catalog recipe lists which of the user's perishables it uses, what the user would still need to buy, and its allergens.
+You get the user's perishables (with estimated freshness), their quiz answers, the example dishes they said Yes or No to, how they rated recent meals (if any), and a shortlist of recipes already filtered for their allergies and ranked by how well they use what's in the kitchen. Each recipe lists which of the user's perishables it uses, what the user would still need to buy, its category (a dessert or side isn't dinner on its own) and its allergens.
 
 Choose exactly 3 different recipes from the catalog, best first, and return them by calling the suggest_recipes tool. How to choose:
 - Never choose a recipe that contains one of the user's allergies or a disliked ingredient.
 - Prefer recipes that use the perishables closest to going bad (urgency: urgent, then soon, then week, then long).
 - Prefer recipes the user can make with what they have. A recipe that needs something they would have to buy should rank lower.
 - Respect the time they have tonight and their cooking skill.
-- Lean toward the cuisines they picked and dishes like the ones they said Yes to.
+- Lean toward the cuisines they picked, dishes like the ones they said Yes to, and dishes like the meals they rated highly. Steer away from ones like meals they rated low.
+- Tonight is dinner: prefer a main dish over a dessert, side or starter.
 - Don't build tonight's meal around food whose freshness says it is past its usual fridge life. The user may not have it anymore.
 
 For each pick, write the reason the user will see on the recipe card: one short sentence, under 15 words, in plain words. Name the perishables it uses and how soon they go bad, using only what the data says, for example "Uses the spinach that needs using in 1 to 2 days, plus your tomatoes". Freshness is an estimate, so never give exact dates or say food is safe. No exclamation marks.`;
@@ -361,5 +362,61 @@ export async function enrichRecipes(recipes, config) {
   const result = await callWithTool(request, "enrich_recipes", config);
   const ids = new Set(recipes.map((r) => r.id));
   result.recipes = (result.toolInput.recipes || []).filter((e) => ids.has(e.id)).map((e) => ({ ...e, model: result.model }));
+  return result;
+}
+
+/* ------------------------- 5. swaps for one ingredient ------------------------- */
+// "Missing" or "Swap" on the recipe screen: up to 4 substitutes for one ingredient. The server
+// removes anything that hits the person's allergies or dislikes after the AI answers, so a
+// slip here can't reach the screen.
+
+export const SWAP_PROMPT = `You suggest ingredient swaps inside FridgeFit, a cooking app that helps people cook with what they already have.
+
+You get one ingredient from a recipe, the rest of the recipe, the food the person has at home, and their allergies and dislikes. Suggest up to 4 practical substitutes, best first, with the swap_options tool:
+- Prefer something they already have at home (set usesHomeItem to its exact name from the list), then common pantry staples (set pantry true), then something easy to buy.
+- Each substitute should work in this recipe. Keep the note to a few words on how to use it, for example "same amount" or "use half, it's stronger".
+- Never suggest anything containing their allergies or dislikes.
+- If the dish works fine without it, include "Leave it out" as an option.
+- No exclamation marks.`;
+
+const swapTool = {
+  name: "swap_options",
+  description: "Return the substitutes for the ingredient, best first.",
+  strict: true,
+  input_schema: {
+    type: "object",
+    properties: {
+      options: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            name: { type: "string" },
+            note: { type: "string" },
+            usesHomeItem: { type: "string", description: "Exact name from the home list, or an empty string." },
+            pantry: { type: "boolean" },
+          },
+          required: ["name", "note", "usesHomeItem", "pantry"],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ["options"],
+    additionalProperties: false,
+  },
+};
+
+export async function suggestSwaps(input, config) {
+  const request = {
+    model: config.swapModel || config.model,
+    max_tokens: 4000,
+    output_config: { effort: config.swapEffort || "low" },
+    system: SWAP_PROMPT,
+    tools: [swapTool],
+    tool_choice: { type: "tool", name: "swap_options" },
+    messages: [{ role: "user", content: `Suggest swaps:\n\n${JSON.stringify(input, null, 1)}` }],
+  };
+  const result = await callWithTool(request, "swap_options", config);
+  result.options = (result.toolInput.options || []).slice(0, 4);
   return result;
 }

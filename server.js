@@ -9,13 +9,14 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
-import { pickTonightRecipes, detectPhotoItems, readReceipt } from "./ai.js";
+import { pickTonightRecipes, detectPhotoItems, readReceipt, suggestSwaps } from "./ai.js";
 import { createStore, supabaseConfigured } from "./lib/store.js";
 import {
   authConfigured, pkcePair, googleAuthorizeUrl, sendEmailSignIn, verifyEmailCode, exchangeCode,
   deleteAuthUser, explainAuthError, localUserId,
 } from "./lib/auth.js";
 import { loadMe, saveProfile, syncInventory, syncMarks, logEvent, chargeAI, deleteUserData } from "./lib/user-data.js";
+import * as rank from "./lib/rank.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const envFile = path.join(here, ".env");
@@ -151,31 +152,165 @@ function explainError(error) {
   return error.message || String(error);
 }
 
+// Full prompts and answers are logged on a laptop, where they help you see what the AI did.
+// Hosted, they'd be other people's groceries and emails in the Vercel logs, so only metadata is kept.
+const detail = (x) => (ON_VERCEL ? undefined : x);
+
+/* ------------------------------ recipe catalog ------------------------------ */
+// The whole catalog is loaded once per server instance and kept for 10 minutes. Ranking runs over it
+// in memory (a few milliseconds), which is simpler and faster than asking the database each time.
+
+let catalogCache = { at: 0, recipes: null, loading: null };
+
+async function loadCatalog() {
+  if (catalogCache.recipes && Date.now() - catalogCache.at < 600_000) return catalogCache.recipes;
+  if (catalogCache.loading) return catalogCache.loading;
+  catalogCache.loading = (async () => {
+    const all = [];
+    for (let offset = 0; ; offset += 1000) {
+      const page = await store.select("recipes", {}, { order: "id", limit: 1000, offset });
+      all.push(...page);
+      if (page.length < 1000) break;
+    }
+    catalogCache = { at: Date.now(), recipes: all, loading: null };
+    return all;
+  })();
+  try { return await catalogCache.loading; } finally { catalogCache.loading = null; }
+}
+
+// The context the app sends with every recipe request (see lib/rank.js)
+function rankContext(body) {
+  const list = (v) => (Array.isArray(v) ? v : []);
+  return {
+    inventory: list(body.inventory).slice(0, 300),
+    prefs: body.prefs && typeof body.prefs === "object" ? body.prefs : {},
+    tasteAnswers: list(body.tasteAnswers).slice(0, 50),
+    minutesTonight: Number(body.minutesTonight) || 0,
+    exclude: list(body.exclude).map(String).slice(0, 2000),
+    liked: body.liked && typeof body.liked === "object" ? body.liked : {},
+    disliked: body.disliked && typeof body.disliked === "object" ? body.disliked : {},
+  };
+}
+
+async function recipeRoute(req, res, job) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  try {
+    const body = await readBody(req);
+    const catalog = await loadCatalog();
+    if (!catalog.length) return sendJson(res, 503, { error: "The recipe catalog hasn't been imported yet (npm run import-recipes)." });
+    sendJson(res, 200, job(catalog, rankContext(body), body));
+  } catch (error) {
+    writeLog({ type: "recipe_error", path: req.url, error: error.message });
+    sendJson(res, 500, { error: "Couldn't load recipes. Try again in a moment." });
+  }
+}
+
 /* ------------------------- AI step: tonight's recipes ------------------------- */
+// Code shortlists ~25 recipes from the catalog; the AI picks 3 of those and writes the reasons.
+// Its picks are checked again in code: only shortlisted, allowed, different recipes survive,
+// and any gap is filled from the shortlist in order.
 
 async function handleTonight(req, res) {
   const config = readConfig();
-  const input = await readBody(req);
+  const body = await readBody(req);
+  const ctx = rankContext(body);
   const started = Date.now();
+  let catalog;
+  try {
+    catalog = await loadCatalog();
+  } catch (error) {
+    return sendJson(res, 500, { error: "Couldn't load recipes. Try again in a moment." });
+  }
+  const list = rank.shortlist(catalog, ctx, 25);
+  if (list.length < 3) return sendJson(res, 200, { ...rank.tonightFallback(catalog, ctx), model: null, note: "Not enough recipes to choose from." });
+  const input = {
+    tonight: body.tonight || { minutesAvailable: ctx.minutesTonight },
+    preferences: body.preferences || ctx.prefs,
+    tasteAnswers: ctx.tasteAnswers,
+    perishables: Array.isArray(body.perishables) ? body.perishables.slice(0, 100) : [],
+    recentRatings: Array.isArray(body.recentRatings) ? body.recentRatings.slice(0, 10) : [],
+    catalog: rank.forAI(list),
+  };
   try {
     const result = await pickTonightRecipes(input, config);
+    const byId = new Map(list.map((e) => [e.recipe.id, e]));
+    const chosen = [];
+    const dropped = [];
+    for (const p of result.picks) {
+      const e = byId.get(p.recipeId);
+      if (e && !chosen.some((c) => c.recipe.id === p.recipeId)) chosen.push({ ...e, reason: String(p.reason || "").trim().slice(0, 160) || rank.reasonFor(e.match) });
+      else dropped.push(p.recipeId);
+    }
+    for (const e of list) { if (chosen.length >= 3) break; if (!chosen.some((c) => c.recipe.id === e.recipe.id)) chosen.push(e); }
     writeLog({
       type: "ai_request", step: "tonight_recipes", provider: config.provider, model: result.model,
-      latencyMs: Date.now() - started,
-      request: result.request,
-      output: { picks: result.picks, stopReason: result.stopReason, content: result.content },
-      confidence: "none returned (the model gives picks and reasons, not probabilities)",
+      latencyMs: Date.now() - started, shortlisted: list.length, dropped,
+      request: detail(result.request),
+      output: detail({ picks: result.picks, stopReason: result.stopReason }),
       usage: result.usage,
     });
-    sendJson(res, 200, { picks: result.picks, model: result.model });
+    const picks = chosen.slice(0, 3);
+    sendJson(res, 200, {
+      results: picks.map((e) => ({ recipeId: e.recipe.id, reason: e.reason || rank.reasonFor(e.match) })),
+      recipes: Object.fromEntries(picks.map((e) => [e.recipe.id, rank.forApp(e.recipe, e.match, e.reason || rank.reasonFor(e.match))])),
+      model: result.model,
+      guardrailRemoved: dropped,
+    });
   } catch (error) {
     const message = explainError(error);
     writeLog({
       type: "ai_error", step: "tonight_recipes", provider: config.provider, model: config.model,
-      latencyMs: Date.now() - started, error: message, input,
-      output: error.result ? { stopReason: error.result.stopReason, content: error.result.content } : null,
+      latencyMs: Date.now() - started, error: message,
+      output: detail(error.result ? { stopReason: error.result.stopReason, content: error.result.content } : null),
     });
     console.error(`AI error: ${message}`);
+    // The shortlist is real, ranked recipes: show its top 3 with code-written reasons instead of failing
+    sendJson(res, 200, { ...rank.tonightFallback(catalog, ctx), model: null, aiError: message });
+  }
+}
+
+/* ------------------------- AI step: swaps for one ingredient ------------------------- */
+// Allergies and dislikes are checked in code after the AI answers: anything that hits one is moved
+// to `hidden` (the app says why it isn't offered) and never offered as a swap.
+
+async function handleSwaps(req, res) {
+  const config = readConfig();
+  const body = await readBody(req);
+  const F = globalThis.FFFood;
+  const prefs = body.prefs && typeof body.prefs === "object" ? body.prefs : {};
+  const allergies = (Array.isArray(prefs.allergies) ? prefs.allergies : []).filter((a) => a !== "No allergies");
+  const dislikes = (Array.isArray(prefs.dislikes) ? prefs.dislikes : []).filter((d) => d !== "No dislikes");
+  const home = (Array.isArray(body.inventory) ? body.inventory : []).slice(0, 100).filter((i) => i && i.name);
+  const ingredient = body.ingredient && typeof body.ingredient === "object" ? body.ingredient : {};
+  const started = Date.now();
+  try {
+    const result = await suggestSwaps({
+      ingredient: { name: String(ingredient.name || "").slice(0, 100), amount: String(ingredient.qty || "").slice(0, 60) },
+      recipe: { name: String(body.recipeName || "").slice(0, 200), otherIngredients: (Array.isArray(body.otherIngredients) ? body.otherIngredients : []).slice(0, 30).map((s) => String(s).slice(0, 80)) },
+      atHome: home.map((i) => i.name),
+      allergies, dislikes,
+    }, config);
+    const allowed = [];
+    const hidden = [];
+    for (const o of result.options) {
+      const name = String(o.name || "").trim().slice(0, 80);
+      if (!name) continue;
+      const leaveOut = /^leave (it )?out$/i.test(name);
+      const homeItem = o.usesHomeItem ? home.find((i) => i.name.toLowerCase() === String(o.usesHomeItem).toLowerCase()) || home.find((i) => F.sameFood(i.name, name)) : null;
+      const allergens = F.allergensFor(name);
+      const option = { name: leaveOut ? "Leave it out" : name, note: String(o.note || "").slice(0, 80), invId: homeItem ? homeItem.id : null, pantry: !!o.pantry && !homeItem, allergens };
+      const blockedBy = allergies.filter((a) => F.allergyHits(a, [{ name, allergens }])).concat(dislikes.filter((d) => F.dislikesFor(name).includes(d)));
+      if (!leaveOut && blockedBy.length) hidden.push({ ...option, allergens: blockedBy });
+      else allowed.push(option);
+    }
+    if (!allowed.some((o) => o.name === "Leave it out")) allowed.push({ name: "Leave it out", note: "Skip it", invId: null, pantry: false, allergens: [] });
+    writeLog({ type: "ai_request", step: "swaps", provider: config.provider, model: result.model, latencyMs: Date.now() - started,
+      hiddenForAllergies: hidden.length, request: detail(result.request), output: detail(result.options), usage: result.usage });
+    sendJson(res, 200, { options: allowed, hidden, model: result.model });
+  } catch (error) {
+    const message = explainError(error);
+    writeLog({ type: "ai_error", step: "swaps", model: config.model, latencyMs: Date.now() - started, error: message });
     sendJson(res, 502, { error: message });
   }
 }
@@ -690,8 +825,17 @@ export async function handler(req, res) {
     if (route === "PUT /api/marks") return await withUser(req, res, (user, body) => syncMarks(store, user, body));
     if (route === "DELETE /api/account") return await deleteAccount(req, res);
 
+    // Recipes from the catalog, ranked for this person (no AI, no daily limit)
+    if (route === "POST /api/recipes/shortlist") return await recipeRoute(req, res, (c, ctx) => rank.tonightFallback(c, ctx));
+    if (route === "POST /api/recipes/search") return await recipeRoute(req, res, (c, ctx, b) => rank.search(c, ctx, String(b.query || "").slice(0, 200), b.chip || null));
+    if (route === "POST /api/recipes/similar") return await recipeRoute(req, res, (c, ctx, b) => rank.similar(c, ctx, String(b.recipeId || "")));
+    if (route === "POST /api/recipes/replacement") return await recipeRoute(req, res, (c, ctx, b) => rank.replacement(c, ctx, String(b.recipeId || ""), String(b.prompt || ""), b.ingKey ? String(b.ingKey) : null));
+    if (route === "POST /api/recipes/next") return await recipeRoute(req, res, (c, ctx) => rank.next(c, ctx));
+    if (route === "POST /api/recipes/get") return await recipeRoute(req, res, (c, ctx, b) => rank.byIds(c, ctx, (Array.isArray(b.ids) ? b.ids : []).slice(0, 100).map(String)));
+
     // AI steps
     if (route === "POST /api/tonight") return (await blockedFromAI(req, res)) || (await handleTonight(req, res));
+    if (route === "POST /api/swaps") return (await blockedFromAI(req, res)) || (await handleSwaps(req, res));
     if (route === "POST /api/photo") return (await blockedFromAI(req, res)) || (await handleImageStep(req, res, photoStep));
     if (route === "POST /api/receipt") return (await blockedFromAI(req, res)) || (await handleImageStep(req, res, receiptStep));
 

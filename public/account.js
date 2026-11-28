@@ -64,6 +64,7 @@ async function loadSavedData() {
     ? `Signed in as ${me.user.email}. Loaded ${state.inventory.length} grocery item(s), ${state.saved.length} saved recipe(s).`
     : `Signed in as ${me.user.email}. No setup yet.`);
   if (state.setupDone) {
+    await loadRecipesById(state.saved);        // saved recipes come from the catalog; fetch them for the Saved list
     showTonight("Home opened");
     go("home");
   } else {

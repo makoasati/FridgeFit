@@ -537,6 +537,7 @@ function scanItemsToInventory(items, source) {
     return {
       id,
       name: it.name,
+      canonical: FFFood.standardName(it.name),   // what recipes match on ("Chicken thighs" → "chicken")
       emoji: foodIcon(it.name, category),
       qty: it.amount || "some",
       category,
@@ -544,7 +545,7 @@ function scanItemsToInventory(items, source) {
       urgency: fresh.urgency,
       pastLife: fresh.pastLife,
       confidence: `From your ${SOURCE_LABEL[source]} · ${SURE[it.confidence] || SURE.medium}`,
-      highRisk: known ? known.highRisk : category === "Meat" || category === "Dairy",
+      highRisk: known ? known.highRisk : category === "Meat" || category === "Dairy" || FFFood.isHighRisk(it.name),
       status: "detected",
       source,
     };

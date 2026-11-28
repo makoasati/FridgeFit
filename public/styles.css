@@ -491,3 +491,9 @@ textarea { font: inherit; font-size: 14px; border: 1.5px solid var(--line); bord
 .btn.danger-ghost { background: #fff; color: var(--red); border: 1.5px solid var(--red-soft); }
 a.btn { text-decoration: none; text-align: center; display: inline-flex; align-items: center; justify-content: center; }
 a.btn.block { display: flex; }
+
+/* ---------- catalog recipes: real photos ---------- */
+.recipe-img.photo, .saved-emoji.photo { background-size: cover; background-position: center; background-color: var(--green-soft); }
+.recipe-hero.photo { height: 190px; padding: 0; background-size: cover; background-position: center; background-color: var(--green-soft); }
+.loading-card.small { padding: 12px 14px; font-size: 13px; }
+.credit a { color: var(--green); }

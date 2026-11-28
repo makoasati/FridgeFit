@@ -61,6 +61,17 @@ const state = {
    simulated and nothing is saved. account.js loads the person's data and decides the first screen. */
 const BACKEND = { available: false, mode: "simulated", model: null, reason: "", signedIn: false, user: null, accounts: null, devLogin: false };
 
+/* Recipes from the server's catalog, by id. Every recipe request adds to it, with `invId` already set for
+   this person's groceries. The 19 built-in recipes in simulated_responses.js are only used when the app
+   is opened as a plain file, without the server. */
+const RECIPES = {};
+function recipeById(id) {
+  return RECIPES[id] || SIM.recipes[id];
+}
+function rememberRecipes(map) {
+  Object.assign(RECIPES, map || {});
+}
+
 /* Every call to the backend goes through here. The session is an HTTP-only cookie, so there's
    nothing to attach. A 401 means the session ended, so account.js sends the person to sign in. */
 function apiFetch(url, options = {}) {
@@ -137,7 +148,7 @@ const AI = {
   },
 
   recipe(id) {
-    return SIM.recipes[id];
+    return recipeById(id);
   },
 
   /* Recipes never include the user's allergens (or disliked ingredients) */
@@ -152,7 +163,7 @@ const AI = {
     const urgencyScore = { urgent: 3, soon: 2, week: 1, long: 0 };
     const p = state.prefs;
     const score = (id) => {
-      const r = SIM.recipes[id];
+      const r = recipeById(id);
       const uses = r.ingredients.map((i) => inventoryItem(i.invId)).filter(Boolean);
       let s = uses.reduce((sum, item) => sum + urgencyScore[item.urgency], 0) + r.predictedRating;
       if (likesCuisine(r.cuisine)) s += 1.5;                              // cuisines they like
@@ -170,7 +181,7 @@ const AI = {
 
   /* Tonight's 3 suggestions: the predefined picks, topped up from the ranked pool if any are filtered out */
   tonight() {
-    const usable = (id) => AI.isAllowed(SIM.recipes[id]) && !state.saved.includes(id) &&
+    const usable = (id) => AI.isAllowed(recipeById(id)) && !state.saved.includes(id) &&
       !state.rejected.includes(id) && !usesUnavailable(id);
     const p = state.prefs;
     // The spec's example profile (likes Mediterranean or no cuisine picked, 30+ min) gets the spec's 3 picks.
@@ -179,12 +190,12 @@ const AI = {
     const extra = AI.rank(Object.keys(SIM.recipes).filter((id) => usable(id) && !ids.includes(id)));
     ids = ids.concat(extra).slice(0, 3);
     if (ids.length < 3) {   // not enough recipes you fully have: fill with the closest matches
-      const closest = AI.rank(Object.keys(SIM.recipes).filter((id) => AI.isAllowed(SIM.recipes[id]) &&
+      const closest = AI.rank(Object.keys(SIM.recipes).filter((id) => AI.isAllowed(recipeById(id)) &&
         !state.saved.includes(id) && !state.rejected.includes(id) && !ids.includes(id)));
       ids = ids.concat(closest).slice(0, 3);
     }
     return ids.map((id) => {
-      const r = SIM.recipes[id];
+      const r = recipeById(id);
       const liked = !exampleProfile && likesCuisine(r.cuisine);
       return { recipeId: id, reason: liked ? `Because you liked ${r.cuisine} dishes. ${r.reason}` : r.reason };
     });
@@ -194,7 +205,7 @@ const AI = {
   search(query, chip) {
     const q = query.trim().toLowerCase();
     const matches = Object.keys(SIM.recipes).filter((id) => {
-      const r = SIM.recipes[id];
+      const r = recipeById(id);
       if (!AI.isAllowed(r) || state.rejected.includes(id)) return false;
       if (chip && !r.tags.includes(chip)) return false;
       if (q) {
@@ -203,35 +214,45 @@ const AI = {
       }
       return true;
     });
-    return AI.rank(matches).slice(0, 5).map((id) => ({ recipeId: id, reason: SIM.recipes[id].reason }));
+    return AI.rank(matches).slice(0, 5).map((id) => ({ recipeId: id, reason: recipeById(id).reason }));
   },
 
   /* Substitutes for an ingredient. Options with the user's allergens are never offered. */
+  /* Substitutes for an ingredient. Built-in recipes (plain-file demo) use the written list; catalog
+     recipes ask the server, which asks the AI and removes anything hitting an allergy or dislike.
+     Returns { allowed, hidden, loading, error }. */
   swapOptions(ingKey) {
-    const all = SIM.swaps[ingKey] || [{ name: "Leave it out", invId: null, allergens: [], note: "Skip it" }];
-    const blocked = (o) => state.prefs.allergies.some((a) => allergyHits(a, [o])) ||
-      state.prefs.dislikes.some((d) => o.name.toLowerCase().includes(d.toLowerCase()));
-    return { allowed: all.filter((o) => !blocked(o)), hidden: all.filter(blocked) };
+    const recipeId = state.currentRecipe;
+    if (!RECIPES[recipeId]) {
+      const all = SIM.swaps[ingKey] || [{ name: "Leave it out", invId: null, allergens: [], note: "Skip it" }];
+      const blocked = (o) => state.prefs.allergies.some((a) => allergyHits(a, [o])) ||
+        state.prefs.dislikes.some((d) => o.name.toLowerCase().includes(d.toLowerCase()));
+      return { allowed: all.filter((o) => !blocked(o)), hidden: all.filter(blocked) };
+    }
+    const cached = (state.swapCache || {})[`${recipeId}|${ingKey}`];
+    if (!cached) { loadSwaps(recipeId, ingKey); return { allowed: [], hidden: [], loading: true }; }
+    return cached;
   },
 
-  /* Higher-risk item (meat, fish, dairy, leftovers) near its estimate → ask a freshness check */
+  /* Higher-risk item (meat, fish, dairy, eggs, leftovers) near the end of its estimate → ask a freshness check */
   freshnessCheckFor(recipeId) {
     const ing = currentIngredients(recipeId).find((i) => {
       const item = inventoryItem(i.invId);
-      return item && item.highRisk && ["urgent", "soon"].includes(item.urgency) && SIM.freshnessCheck[i.invId];
+      return item && item.highRisk && ["urgent", "soon"].includes(item.urgency);
     });
-    return ing ? { invId: ing.invId, ...SIM.freshnessCheck[ing.invId] } : null;
+    if (!ing) return null;
+    return { invId: ing.invId, ...freshnessWording(ing.invId) };
   },
 
   /* Feedback → a replacement recipe that addresses the reason.
      Uses the predefined answer when there is one, otherwise a simple rule. */
   replacementFor(prompt, recipeId, ingKey) {
-    const r = SIM.recipes[recipeId];
+    const r = recipeById(recipeId);
     const onScreen = state.home.list.concat(state.tonight || []).map((e) => e.recipeId);
-    const ok = (id) => id !== recipeId && SIM.recipes[id] && AI.isAllowed(SIM.recipes[id]) &&
+    const ok = (id) => id !== recipeId && recipeById(id) && AI.isAllowed(recipeById(id)) &&
       !onScreen.includes(id) && !state.saved.includes(id) && !state.rejected.includes(id) &&
       !usesUnavailable(id);                                   // never suggest spoiled / missing food
-    const disliked = SIM.recipes[recipeId].ingredients.find((i) => i.key === ingKey);
+    const disliked = recipeById(recipeId).ingredients.find((i) => i.key === ingKey);
     const level = { Easy: 0, Medium: 1, Hard: 2 };
     // What "addresses the reason" means for each prompt
     const fixes = {
@@ -243,11 +264,11 @@ const AI = {
 
     const table = SIM.feedbackReplacements[prompt] || {};
     const preset = table[prompt === "Don't like an ingredient" ? ingKey : recipeId];
-    if (preset && ok(preset.recipeId) && fixes(SIM.recipes[preset.recipeId])) return preset;
+    if (preset && ok(preset.recipeId) && fixes(recipeById(preset.recipeId))) return preset;
 
     const pool = AI.rank(Object.keys(SIM.recipes).filter(ok));
-    let id = pool.find((x) => fixes(SIM.recipes[x]));
-    const x = id && SIM.recipes[id];
+    let id = pool.find((x) => fixes(recipeById(x)));
+    const x = id && recipeById(id);
     if (id) {
       const reason = {
         "Too hard": `Easier: ${x.stepCount} steps, ${x.minutes} minutes`,
@@ -260,17 +281,17 @@ const AI = {
     // Nothing truly addresses it: say so honestly instead of pretending
     if (prompt === "Too hard" || prompt === "Too long") {
       const by = prompt === "Too hard" ? "stepCount" : "minutes";
-      id = [...pool].sort((a, b) => SIM.recipes[a][by] - SIM.recipes[b][by])[0];
+      id = [...pool].sort((a, b) => recipeById(a)[by] - recipeById(b)[by])[0];
       if (id) return { recipeId: id, reason: prompt === "Too hard"
-        ? `Simplest option left: ${SIM.recipes[id].stepCount} steps` : `Quickest option left: ${SIM.recipes[id].minutes} minutes` };
+        ? `Simplest option left: ${recipeById(id).stepCount} steps` : `Quickest option left: ${recipeById(id).minutes} minutes` };
     }
-    return pool[0] ? { recipeId: pool[0], reason: SIM.recipes[pool[0]].reason } : null;
+    return pool[0] ? { recipeId: pool[0], reason: recipeById(pool[0]).reason } : null;
   },
 
   /* "Show similar" → 3–5 similar recipes */
   similarTo(recipeId) {
-    const r = SIM.recipes[recipeId];
-    const allowed = (id) => id !== recipeId && SIM.recipes[id] && AI.isAllowed(SIM.recipes[id]) &&
+    const r = recipeById(recipeId);
+    const allowed = (id) => id !== recipeId && recipeById(id) && AI.isAllowed(recipeById(id)) &&
       !state.rejected.includes(id) && !state.saved.includes(id);
     // Prefer recipes that don't need spoiled / missing food; fall back only if too few
     const fresh = Object.keys(SIM.recipes).filter((id) => allowed(id) && !usesUnavailable(id));
@@ -278,20 +299,20 @@ const AI = {
     let ids = (SIM.similarRecipes[recipeId] || []).filter(ok);
     if (ids.length < 3) {   // top up with the same cuisine, then anything ranked
       const ranked = AI.rank(Object.keys(SIM.recipes).filter((id) => ok(id) && !ids.includes(id)));
-      ids = ids.concat(ranked.filter((id) => SIM.recipes[id].cuisine === r.cuisine), ranked.filter((id) => SIM.recipes[id].cuisine !== r.cuisine));
+      ids = ids.concat(ranked.filter((id) => recipeById(id).cuisine === r.cuisine), ranked.filter((id) => recipeById(id).cuisine !== r.cuisine));
     }
     const prefix = SIM.similarReason[recipeId] || `Similar to ${r.name}`;
-    return ids.slice(0, 5).map((id) => ({ recipeId: id, reason: `${prefix}. ${SIM.recipes[id].reason}` }));
+    return ids.slice(0, 5).map((id) => ({ recipeId: id, reason: `${prefix}. ${recipeById(id).reason}` }));
   },
 
   /* Next recipe to fill an empty spot (used after "Save for later") */
   nextRecipe() {
     const onScreen = state.home.list.concat(state.tonight || []).map((e) => e.recipeId);
     const pool = Object.keys(SIM.recipes).filter((id) =>
-      AI.isAllowed(SIM.recipes[id]) && !onScreen.includes(id) && !state.saved.includes(id) &&
+      AI.isAllowed(recipeById(id)) && !onScreen.includes(id) && !state.saved.includes(id) &&
       !state.rejected.includes(id) && !usesUnavailable(id));
     const id = AI.rank(pool)[0];
-    return id ? { recipeId: id, reason: "New pick: " + lowerFirst(SIM.recipes[id].reason) } : null;
+    return id ? { recipeId: id, reason: "New pick: " + lowerFirst(recipeById(id).reason) } : null;
   },
 };
 
@@ -336,6 +357,7 @@ function lowerFirst(text) {
 /* Until the user has rated a meal, the rating is a rough early guess (rounded to half a star),
    so the app doesn't sound more certain on day one than it is. */
 function ratingLine(r) {
+  if (r.predictedRating == null) return "";        // catalog recipes have no rating until people rate them
   if (!state.progress) {
     return `⭐ Early guess: <b>about ${(Math.round(r.predictedRating * 2) / 2).toFixed(1)} / 5</b>`;
   }
@@ -352,7 +374,7 @@ function inventoryItem(invId) {
 /* Ingredients for a recipe after the user's swaps / missing marks */
 function currentIngredients(recipeId) {
   const mods = state.recipeMods[recipeId] || {};
-  return SIM.recipes[recipeId].ingredients.map((ing) => {
+  return recipeById(recipeId).ingredients.map((ing) => {
     const mod = mods[ing.key];
     if (mod && mod.status === "swapped") {
       return { ...ing, name: mod.sub.name, invId: mod.sub.invId, pantry: !!mod.sub.pantry, allergens: mod.sub.allergens || [], swappedFrom: ing.name, leftOut: mod.sub.leftOut };
@@ -366,21 +388,21 @@ function minutesTonight() {
   return { "15 min": 15, "30 min": 30, "45+ min": 45 }[state.prefs.time] || SIM.context.minutesTonight;
 }
 
-/* Main ingredients a recipe needs that the user marked spoiled, missing, or removed */
+/* Main ingredients a recipe was counting on from the person's groceries that are now spoiled, missing or removed */
 function unavailableCount(recipeId) {
-  return SIM.recipes[recipeId].ingredients.filter((i) =>
-    !i.pantry && !i.optional && SIM.perishables.some((p) => p.id === i.invId) && !inventoryItem(i.invId)).length;
+  return recipeById(recipeId).ingredients.filter((i) => !i.pantry && !i.optional && i.invId && !inventoryItem(i.invId)).length;
 }
 function usesUnavailable(recipeId) {
   return unavailableCount(recipeId) > 0;
 }
 
-/* Reason lines come from the simulated AI. If one mentions food that's now spoiled, missing,
-   or removed, rewrite it from what the recipe still uses, so it never says something untrue. */
-const REASON_WORDS = { spinach: "spinach", tomatoes: "tomato", chicken: "chicken", feta: "feta", yogurt: "yogurt", eggs: "egg" };
+/* If a reason line mentions food that's now spoiled, missing or removed, rewrite it from what the recipe
+   still uses, so it never says something untrue. */
 function displayReason(entry) {
-  const text = entry.reason;
-  const stale = Object.keys(REASON_WORDS).some((id) => text.toLowerCase().includes(REASON_WORDS[id]) && !inventoryItem(id));
+  const text = String(entry.reason || "");
+  const lower = text.toLowerCase();
+  const gone = currentIngredients(entry.recipeId).filter((i) => i.invId && !inventoryItem(i.invId));
+  const stale = gone.some((i) => [i.canonical, i.name].filter(Boolean).some((w) => lower.includes(String(w).toLowerCase().split(" ").pop())));
   if (!stale) return text;
   const prefix = /^(Easier|Quicker|Something different|New pick|Similar to[^:]*|No [^:]*):/.exec(text);
   const uses = currentIngredients(entry.recipeId).map((i) => inventoryItem(i.invId)).filter(Boolean);
@@ -395,30 +417,11 @@ function recipeAllergens(recipe) {
   return [...new Set(recipe.ingredients.flatMap((i) => i.allergens || []))];
 }
 
-/* Allergy rules. A recipe or swap is blocked if an ingredient carries the allergen tag, or if its name
-   contains one of the words below. Written-in allergies (for example "Kiwi") match by name. */
-const ALLERGY_RULES = {
-  Celery: { words: /celery/i },
-  Coconut: { words: /coconut/i },
-  Corn: { words: /\bcorn\b|tortilla|polenta|cornmeal/i },
-  Dairy: { tags: ["Dairy"], words: /(?<!coconut |oat |almond |soy )milk|cheese|feta|yog(h)?urt|(?<!peanut |nut |almond )butter|cream|paneer|ghee|mozzarella|parmesan/i },
-  Eggs: { tags: ["Eggs"], words: /\beggs?\b/i },
-  Fish: { tags: ["Fish"], words: /\bfish|salmon|tuna|\bcod\b|anchov|sardine|tilapia/i },
-  Gluten: { tags: ["Gluten"], words: /flour|bread|pasta|noodle|spaghetti|orzo|couscous|pita|naan|wheat|barley|soy sauce/i },
-  Mustard: { words: /mustard/i },
-  Peanuts: { tags: ["Peanuts"], words: /peanut/i },
-  Sesame: { tags: ["Sesame"], words: /sesame|tahini/i },
-  Shellfish: { tags: ["Shellfish"], words: /shrimp|prawn|crab|lobster|clam|mussel|scallop|oyster/i },
-  Soy: { tags: ["Soy"], words: /\bsoy|tofu|edamame|miso|tempeh/i },
-  Sulfites: { words: /wine|vinegar|dried fruit|raisin/i },
-  "Tree nuts": { tags: ["Tree nuts"], words: /almond|cashew|walnut|pecan|pistachio|hazelnut|pine nut/i },
-  Wheat: { tags: ["Gluten"], words: /flour|bread|pasta|noodle|spaghetti|orzo|couscous|pita|naan|wheat|soy sauce/i },
-};
-
+/* Allergy rules live in lib/food.js, shared with the server and the recipe import, so the browser and the
+   server can never disagree about what counts as dairy. Written-in allergies (for example "Kiwi") match by name. */
+const ALLERGY_RULES = FFFood.ALLERGY_RULES;
 function allergyHits(allergy, ingredients) {
-  if (/^No allergies$/i.test(allergy)) return false;
-  const rule = ALLERGY_RULES[allergy] || { words: new RegExp(allergy.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i") };
-  return ingredients.some((i) => (rule.tags || []).some((t) => (i.allergens || []).includes(t)) || (rule.words && rule.words.test(i.name || "")));
+  return FFFood.allergyHits(allergy, ingredients);
 }
 
 /* Allergens in a recipe, by the rules above: what the recipe AI is told about each recipe */
@@ -428,7 +431,8 @@ function recipeAllergyList(recipe) {
 }
 
 /* Specific cuisines count toward the broader one the recipe catalog uses */
-const CUISINE_FAMILY = { Chinese: "Asian", Japanese: "Asian", Korean: "Asian", Thai: "Asian", Vietnamese: "Asian", Greek: "Mediterranean", Spanish: "Mediterranean" };
+const CUISINE_FAMILY = { Chinese: "Asian", Japanese: "Asian", Korean: "Asian", Thai: "Asian", Vietnamese: "Asian", Malaysian: "Asian",
+  Greek: "Mediterranean", Spanish: "Mediterranean", Italian: "Mediterranean", "Middle Eastern": "Mediterranean" };
 function likesCuisine(cuisine) {
   return state.prefs.cuisines.some((c) => c === cuisine || CUISINE_FAMILY[c] === cuisine);
 }
@@ -464,7 +468,7 @@ function showRecipes(list, { mode, title, subtitle, why }) {
   Object.assign(state.home, { list, mode, title, subtitle, highlight: null });
   const ctx = `${todayName()}, ${minutesTonight()} min tonight, expiring soon: ${expiringNames().join(", ") || "none"}`;
   const cards = list.map((e) => {
-    const r = SIM.recipes[e.recipeId];
+    const r = recipeById(e.recipeId);
     return `${r.name} (${matchPercent(e.recipeId)}% match, ${r.minutes} min, predicted ${r.predictedRating}; reason: “${displayReason(e)}”)`;
   });
   log("AI", `${why}: showed ${list.length} recipes [context: ${ctx}]\n${cards.map((c, i) => `${i + 1}. ${c}`).join("\n")}`);
@@ -718,12 +722,13 @@ function makeUserItem(name, qty, when, note) {
     id: knownId || `item-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${state.inventory.length}`,
     name,
     qty,
-    emoji: known ? known.emoji : "🍱",
+    canonical: FFFood.standardName(name),
+    emoji: known ? known.emoji : (typeof foodIcon === "function" ? foodIcon(name, "Other") : "🍱"),
     category: known ? known.category : "Other",
     freshness: ADD_WHEN[when].freshness,
     urgency: when,
     confidence: note,
-    highRisk: known ? known.highRisk : false,
+    highRisk: known ? known.highRisk : FFFood.isHighRisk(name),
     status: "confirmed",
     source: "user",
   };
@@ -775,18 +780,23 @@ function perishableRow(item) {
 /* ---- Step 2 & 4: Home — search, filter chips, suggested recipe cards ---- */
 screens.home = () => {
   const h = state.home;
-  const chips = SIM.filterChips.map((c) => chip(c, h.chip === c, `tapFilterChip('${c}')`, "filter")).join("");
+  const chips = (BACKEND.available ? CATALOG_CHIPS : SIM.filterChips).map((c) => chip(c, h.chip === c, `tapFilterChip('${c}')`, "filter")).join("");
   const cards = h.loading
-    ? `<div class="loading-card"><div class="spinner"></div><span>Picking tonight's recipes from what you have…</span></div>`
-    : h.list.length
-      ? h.list.map(recipeCard).join("")
-      : `<p class="muted center">No recipes match that yet. Try another search or chip.</p>`;
-  const saved = state.saved.length
-    ? `<h4 class="group-title">❤️ Saved for later (${state.saved.length})</h4>` +
-      state.saved.map((id) => {
-        const r = SIM.recipes[id];
+    ? `<div class="loading-card"><div class="spinner"></div><span>${h.mode === "tonight" ? "Picking tonight's recipes from what you have…" : "Searching recipes…"}</span></div>`
+    : h.error
+      ? `<div class="notice warn">${escapeHtml(h.error)}</div><button class="btn ghost block" onclick="state.tonight = null; state.home.error = null; showTonight('Retried'); render()">Try again</button>`
+      : h.list.length
+        ? h.list.map(recipeCard).join("")
+        : h.mode === "tonight" && !state.inventory.some((i) => inventoryItem(i.id))
+          ? `<div class="notice">Your grocery list is empty, so there's nothing to cook around yet. <button class="link" onclick="go('addGroceries')">Add groceries</button></div>`
+          : `<p class="muted center">No recipes match that yet. Try another search or chip.</p>`;
+  const savedIds = state.saved.filter((id) => recipeById(id));
+  const saved = savedIds.length
+    ? `<h4 class="group-title">❤️ Saved for later (${savedIds.length})</h4>` +
+      savedIds.map((id) => {
+        const r = recipeById(id);
         return `<button class="saved-row" onclick="openRecipe('${id}')">
-          <span class="saved-emoji" style="background:${r.bg}">${r.emoji}</span>
+          ${recipeThumb(r, "saved-emoji")}
           <span><b>${escapeHtml(r.name)}</b><small>${r.minutes} min · ${matchPercent(id)}% match</small></span><span class="chev">›</span></button>`;
       }).join("")
     : "";
@@ -809,13 +819,25 @@ screens.home = () => {
     ${saved}`;
 };
 
+/* Filter chips that match tags the real catalog actually has */
+const CATALOG_CHIPS = ["30 min", "15 min", "Vegetarian", "Spicy", "Chicken", "Pasta", "Seafood", "Italian", "Mexican", "Indian", "Asian", "Mediterranean"];
+
+/* The recipe's photo when it has one (catalog recipes), otherwise its emoji on a colored square */
+function recipeThumb(r, cls) {
+  return r.image
+    ? `<div class="${cls} photo" style="background-image:url('${escapeHtml(r.image)}/preview')" role="img" aria-label="${escapeHtml(r.name)}"></div>`
+    : `<div class="${cls}" style="background:${r.bg}">${r.emoji}</div>`;
+}
+
 function recipeCard(entry) {
-  const r = SIM.recipes[entry.recipeId];
+  const r = recipeById(entry.recipeId);
+  if (!r) return "";
   const saved = state.saved.includes(r.id);
+  const meta = [ratingLine(r), saved ? "❤️ Saved" : ""].filter(Boolean).join(" · ");
   return `
     <div class="recipe-card ${state.home.highlight === r.id ? "updated" : ""}" onclick="openRecipe('${r.id}')">
       ${state.home.highlight === r.id ? `<span class="updated-tag">Updated for you</span>` : ""}
-      <div class="recipe-img" style="background:${r.bg}">${r.emoji}</div>
+      ${recipeThumb(r, "recipe-img")}
       <div class="recipe-body">
         <div class="recipe-name">${escapeHtml(r.name)}</div>
         <div class="reason">🌿 ${escapeHtml(displayReason(entry))}</div>
@@ -824,7 +846,7 @@ function recipeCard(entry) {
           <span>⏱ ${r.minutes} min</span>
           <span>${r.difficulty}</span>
         </div>
-        <div class="predicted">${ratingLine(r)}${saved ? ` · ❤️ Saved` : ""}</div>
+        ${meta ? `<div class="predicted">${meta}</div>` : ""}
       </div>
     </div>`;
 }
@@ -832,7 +854,7 @@ function recipeCard(entry) {
 /* ---- Step 3: Recipe review — ingredients with Missing / Swap, freshness check, feedback ---- */
 screens.recipe = () => {
   const id = state.currentRecipe;
-  const r = SIM.recipes[id];
+  const r = recipeById(id);
   const rv = state.review;
   const ings = currentIngredients(id);
   const onHand = ings.filter((i) => i.pantry || i.leftOut || (!i.markedMissing && inventoryItem(i.invId))).length;
@@ -840,14 +862,16 @@ screens.recipe = () => {
   const isSaved = state.saved.includes(id);
 
   return `
-    <div class="recipe-hero" style="background:${r.bg}">${r.emoji}</div>
+    ${r.image ? `<div class="recipe-hero photo" style="background-image:url('${escapeHtml(r.image)}')" role="img" aria-label="${escapeHtml(r.name)}"></div>`
+      : `<div class="recipe-hero" style="background:${r.bg}">${r.emoji}</div>`}
     <h2>${escapeHtml(r.name)}</h2>
     <div class="recipe-stats big">
       <span>🥗 <b>${matchPercent(id)}%</b> grocery match</span>
-      <span>⏱ ${r.minutes} min</span>
+      <span>⏱ about ${r.minutes} min</span>
       <span>👩‍🍳 ${r.difficulty} · ${r.stepCount} steps</span>
     </div>
-    <div class="predicted">${ratingLine(r)}</div>
+    ${(r.tags || []).includes("Plan ahead") ? `<div class="notice">⏳ Needs some time ahead (marinating, chilling or rising). Check the steps before you start.</div>` : ""}
+    ${ratingLine(r) ? `<div class="predicted">${ratingLine(r)}</div>` : ""}
     <div class="reason">🌿 ${escapeHtml(displayReason(listed || { recipeId: id, reason: r.reason }))}</div>
     ${rv.notice ? `<div class="notice">${rv.notice}</div>` : ""}
     ${freshnessCard(id)}
@@ -855,6 +879,8 @@ screens.recipe = () => {
     <div class="list-head"><h3>Ingredients</h3><span class="muted small-text">${onHand} of ${ings.length} on hand</span></div>
     <div class="ing-list">${ings.map((ing) => ingredientRow(id, ing)).join("")}</div>
     <p class="muted small-text">Pantry staples are assumed on hand. Missing something? Tap Missing or Swap.</p>
+    ${(r.allergens || []).length ? `<p class="muted small-text">Allergen tags (a guide, not a guarantee; always check labels): ${escapeHtml(r.allergens.join(", "))}.</p>` : ""}
+    ${r.credit ? `<p class="muted small-text credit">Recipe from <a href="https://www.themealdb.com" target="_blank" rel="noopener">${escapeHtml(r.credit)}</a>${r.sourceUrl ? ` · <a href="${escapeHtml(r.sourceUrl)}" target="_blank" rel="noopener">original</a>` : ""}${r.videoUrl ? ` · <a href="${escapeHtml(r.videoUrl)}" target="_blank" rel="noopener">video</a>` : ""}</p>` : ""}
 
     <button class="btn primary block" onclick="cookNow()">👩‍🍳 Cook now</button>
     <button class="btn ghost block" onclick="saveForLater()" ${isSaved ? "disabled" : ""}>${isSaved ? "❤️ Saved for later" : "🤍 Save for later"}</button>
@@ -870,9 +896,23 @@ screens.recipe = () => {
     </div>`;
 };
 
+/* The freshness question for any item. The built-in demo items keep their written wording. */
+function freshnessWording(invId) {
+  const preset = SIM.freshnessCheck[invId];
+  if (preset && !RECIPES[state.currentRecipe]) return preset;
+  const item = state.inventory.find((i) => i.id === invId);
+  const name = item ? item.name.toLowerCase() : "that ingredient";
+  return {
+    question: `Check your ${escapeHtml(name)}: still looking and smelling fresh?`,
+    spoiledMessage: `Noted: ${name} went off. Removed from your list. Try a swap:`,
+    suggestedSwap: null,
+  };
+}
+
 function freshnessCard(recipeId) {
   const check = AI.freshnessCheckFor(recipeId);
   const spoiled = Object.keys(state.freshnessAnswers).filter((k) => state.freshnessAnswers[k] === "no");
+  const itemName = (k) => (state.inventory.find((i) => i.id === k) || { name: "That ingredient" }).name;
   if (check && !state.freshnessAnswers[check.invId]) {
     return `
       <div class="question-card fresh-check" id="freshCheck">
@@ -885,10 +925,10 @@ function freshnessCard(recipeId) {
         </div>
       </div>`;
   }
-  const answeredHere = SIM.recipes[recipeId].ingredients.map((i) => i.invId).filter((k) => state.freshnessAnswers[k]);
+  const answeredHere = recipeById(recipeId).ingredients.map((i) => i.invId).filter((k) => state.freshnessAnswers[k]);
   return answeredHere.map((k) => state.freshnessAnswers[k] === "yes"
-    ? `<div class="notice ok">✓ ${SIM.perishables.find((p) => p.id === k).name}: you checked it looks and smells fresh.</div>`
-    : spoiled.includes(k) ? `<div class="notice warn">${SIM.freshnessCheck[k].spoiledMessage.replace(" Try a swap:", "")} Swap it below.</div>` : "").join("");
+    ? `<div class="notice ok">✓ ${escapeHtml(itemName(k))}: you checked it looks and smells fresh.</div>`
+    : spoiled.includes(k) ? `<div class="notice warn">${escapeHtml(freshnessWording(k).spoiledMessage.replace(" Try a swap:", ""))} Swap it below.</div>` : "").join("");
 }
 
 function ingredientRow(recipeId, ing) {
@@ -920,16 +960,21 @@ function ingredientRow(recipeId, ing) {
 }
 
 function swapPanel(ing) {
-  const { allowed, hidden } = AI.swapOptions(ing.key);
-  const original = SIM.recipes[state.currentRecipe].ingredients.find((i) => i.key === ing.key);
-  const suggested = (SIM.freshnessCheck[original.invId] || {}).suggestedSwap;
+  const { allowed, hidden, loading, error } = AI.swapOptions(ing.key);
+  const original = recipeById(state.currentRecipe).ingredients.find((i) => i.key === ing.key);
+  const suggested = freshnessWording(original.invId).suggestedSwap;
+  if (loading) {
+    return `<div class="swap-panel"><div class="swap-title">${state.review.swapTitle}</div>
+      <div class="loading-card small"><div class="spinner"></div><span>Finding swaps that fit this recipe…</span></div></div>`;
+  }
   return `
     <div class="swap-panel">
       <div class="swap-title">${state.review.swapTitle}</div>
+      ${error ? `<p class="muted small-text">${escapeHtml(error)}</p>` : ""}
       ${allowed.map((o, n) => {
         const inFridge = o.invId && inventoryItem(o.invId);
-        const best = state.freshnessAnswers[original.invId] === "no" ? o.name === suggested : n === 0;
-        return `<button class="swap-option ${best ? "best" : ""}" onclick="chooseSwap('${ing.key}', ${SIM.swaps[ing.key] ? SIM.swaps[ing.key].indexOf(o) : -1})">
+        const best = suggested && state.freshnessAnswers[original.invId] === "no" ? o.name === suggested : n === 0 && o.name !== "Leave it out";
+        return `<button class="swap-option ${best ? "best" : ""}" onclick="chooseSwap('${ing.key}', ${n})">
           <span><b>${escapeHtml(o.name)}</b>${best ? ` <span class="best-tag">Suggested</span>` : ""}<small>${escapeHtml(o.note || "")}${inFridge && !/fridge/i.test(o.note || "") ? " · in your fridge" : ""}</small></span>
           <span class="use">Use</span></button>`;
       }).join("")}
@@ -941,7 +986,7 @@ function swapPanel(ing) {
 /* ---- Step 5: Cook — one step per screen, swaps reflected, "Ingredient issue?" ---- */
 screens.cook = () => {
   const c = state.cook;
-  const r = SIM.recipes[c.recipeId];
+  const r = recipeById(c.recipeId);
   const total = r.steps.length;
   const last = c.step === total - 1;
   return `
@@ -969,6 +1014,18 @@ screens.cook = () => {
 function stepText(recipeId, template) {
   const ings = currentIngredients(recipeId);
   const html = escapeHtml(template);
+  // Catalog recipes have plain steps: show swaps by replacing the original ingredient's name in the text
+  if (!/\{\w+\}/.test(template)) {
+    const escRe = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    let out = html;
+    for (const ing of ings.filter((i) => i.swappedFrom)) {
+      const words = [...new Set([ing.swappedFrom, ing.canonical].filter(Boolean).map((w) => escapeHtml(w)))].sort((a, b) => b.length - a.length);
+      if (!words.length) continue;
+      const re = new RegExp(`\\b(${words.map(escRe).join("|")})\\b`, "gi");
+      out = out.replace(re, (m) => (ing.leftOut ? `<s>${m}</s> <mark>(left out)</mark>` : `<mark>${escapeHtml(ing.name.toLowerCase())}</mark>`));
+    }
+    return out;
+  }
   return html.replace(/\{(\w+)\}/g, (match, key, offset) => {
     const ing = ings.find((i) => i.key === key);
     if (!ing) return match;
@@ -1006,7 +1063,7 @@ function issueSheet() {
 /* ---- Step 6: Wrap up ---- */
 screens.wrapUp = () => {
   const c = state.cook;
-  const r = SIM.recipes[c.recipeId];
+  const r = recipeById(c.recipeId);
   const w = SIM.wrapUp;
   const list = (names) => names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names[names.length - 1] : names[0];
   const used = c.usedBeforeBad.length
@@ -1184,90 +1241,101 @@ function savePerishables() {
 
 /* Step 2: home */
 function showTonight(why) {
-  if (!state.tonight && BACKEND.mode === "real") { loadRealTonight(why); return; }
-  if (!state.tonight) state.tonight = AI.tonight();
+  if (!state.tonight && BACKEND.available) { loadRealTonight(why); return; }
+  if (!state.tonight) state.tonight = AI.tonight();          // plain-file demo only
   showRecipes(state.tonight, { mode: "tonight", title: "Suggested recipes tonight", subtitle: tonightLabel(), why });
+  if (BACKEND.available && state.tonight.some((e) => usesUnavailable(e.recipeId))) replaceUnavailable();
+}
+
+/* A recipe on tonight's list was counting on food that has since gone off or gone missing:
+   swap just that card for the next best match (no AI call), keeping the rest of tonight's picks. */
+async function replaceUnavailable() {
+  for (const e of state.tonight.filter((x) => usesUnavailable(x.recipeId))) {
+    const old = recipeById(e.recipeId);
+    let next = null;
+    try { next = (await recipeRequest("/api/recipes/next", {}, onScreenIds())).results[0] || null; } catch {}
+    replaceInLists(e.recipeId, next);
+    log("AI", `Replaced “${old.name}” on tonight's list: it needed food you no longer have${next ? `. New pick: “${recipeById(next.recipeId).name}”` : ""}`);
+  }
+  if (state.screen === "home" && state.home.mode === "tonight") render();
 }
 
 function tonightLabel() {
-  if (!BACKEND.available) return "";
-  if (BACKEND.mode !== "real") return "Simulated picks";
-  return state.tonightSource ? `Picked by AI (${state.tonightSource})` : "Backup picks: the AI didn't answer";
+  if (!BACKEND.available) return "Demo recipes";
+  return state.tonightSource ? `Picked by AI from what you have` : "Top matches for what you have";
 }
 
-/* What the real AI gets: the user's perishables, quiz answers, taste answers, and the recipe catalog.
-   Recipes with allergens stay in the catalog on purpose, so testing shows whether the model respects them;
-   the guardrail in realTonight() removes any that slip through. */
-function tonightInput() {
+/* ---- Recipes from the server's catalog. Every request sends the same picture of the person. ---- */
+function rankContext(extraExclude = []) {
   const p = state.prefs;
-  const hidden = [...state.saved, ...state.rejected];
   return {
-    tonight: { day: todayName(), minutesAvailable: minutesTonight() },
-    preferences: { cuisines: p.cuisines, dislikes: p.dislikes, allergies: p.allergies, skill: p.skill, weeknightTime: p.time, budget: p.budget },
+    inventory: state.inventory.filter((i) => inventoryItem(i.id))
+      .map((i) => ({ id: i.id, name: i.name, canonical: i.canonical || null, urgency: i.urgency, highRisk: !!i.highRisk })),
+    prefs: { cuisines: p.cuisines, dislikes: p.dislikes, allergies: p.allergies, skill: p.skill, time: p.time },
     tasteAnswers: SIM.exampleRecipes.filter((r) => state.tasteAnswers[r.id])
       .map((r) => ({ dish: r.name, cuisine: r.cuisine, answer: state.tasteAnswers[r.id] })),
-    perishables: state.inventory.filter((i) => inventoryItem(i.id))
-      .map((i) => ({ name: i.name, amount: i.qty, freshness: i.freshness, urgency: i.urgency })),
-    catalog: Object.values(SIM.recipes).filter((r) => !hidden.includes(r.id)).map((r) => ({
-      id: r.id,
-      name: r.name,
-      cuisine: r.cuisine,
-      minutes: r.minutes,
-      difficulty: r.difficulty,
-      steps: r.stepCount,
-      usesYourPerishables: [...new Set(r.ingredients.map((i) => inventoryItem(i.invId)).filter(Boolean).map((item) => item.name))],
-      wouldNeedToBuy: r.ingredients.filter((i) => !i.pantry && !inventoryItem(i.invId)).map((i) => i.name + (i.optional ? " (optional)" : "")),
-      allergens: recipeAllergyList(r),
-      contains: r.dislikeTags || [],
-    })),
+    minutesTonight: minutesTonight(),
+    exclude: [...new Set([...state.saved, ...state.rejected, ...extraExclude])],
+    liked: state.liked || {},
+    disliked: state.disliked || {},
   };
 }
 
-/* Ask the backend, then check the answer before showing it: known recipe ids only, no allergens or
-   dislikes, nothing already saved or rejected, no repeats. Top up with simulated picks if fewer than 3 survive. */
+async function recipeRequest(path, extra = {}, extraExclude = []) {
+  const res = await apiFetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...rankContext(extraExclude), ...extra }) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status, data });
+  rememberRecipes(data.recipes);
+  return data;
+}
+
+/* Recipes the app needs by id (saved recipes after a reload) */
+async function loadRecipesById(ids) {
+  const missing = [...new Set(ids)].filter((id) => !RECIPES[id]);
+  if (!missing.length || !BACKEND.available) return;
+  try { await recipeRequest("/api/recipes/get", { ids: missing }); } catch {}
+}
+
+const onScreenIds = () => state.home.list.concat(state.tonight || []).map((e) => e.recipeId);
+
+/* Tonight: with the real AI on, the server shortlists from the catalog and the AI picks 3 with reasons.
+   Its picks are checked on the server (shortlisted, allowed, no repeats) and again here (allergies).
+   Without the AI, or if it fails, the server's top 3 matches come back with code-written reasons. */
 async function realTonight() {
-  const res = await apiFetch("/api/tonight", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(tonightInput()) });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-  const ok = (id) => SIM.recipes[id] && AI.isAllowed(SIM.recipes[id]) && !state.saved.includes(id) && !state.rejected.includes(id);
-  const raw = Array.isArray(data.picks) ? data.picks : [];
-  const picks = [];
-  const dropped = [];
-  for (const p of raw) {
-    if (ok(p.recipeId) && !picks.some((k) => k.recipeId === p.recipeId)) {
-      picks.push({ recipeId: p.recipeId, reason: String(p.reason || "").trim().slice(0, 160) || SIM.recipes[p.recipeId].reason });
-    } else {
-      dropped.push(p.recipeId);
-    }
+  const real = BACKEND.mode === "real";
+  const p = state.prefs;
+  const data = await recipeRequest(real ? "/api/tonight" : "/api/recipes/shortlist", real ? {
+    tonight: { day: todayName(), minutesAvailable: minutesTonight() },
+    preferences: { cuisines: p.cuisines, dislikes: p.dislikes, allergies: p.allergies, skill: p.skill, weeknightTime: p.time, budget: p.budget },
+    perishables: state.inventory.filter((i) => inventoryItem(i.id)).map((i) => ({ name: i.name, amount: i.qty, freshness: i.freshness, urgency: i.urgency })),
+    recentRatings: state.recentRatings || [],
+  } : {});
+  const picks = (data.results || []).filter((e) => recipeById(e.recipeId) && AI.isAllowed(recipeById(e.recipeId)));
+  if ((data.guardrailRemoved || []).length) log("AI", `Guardrail removed ${data.guardrailRemoved.length} AI pick(s) that weren't on the allowed shortlist: ${data.guardrailRemoved.join(", ")}`);
+  if (data.aiError) {
+    log("AI", `Real AI failed (${data.aiError}). Showing the top matches from your groceries instead.`);
+    toast("The AI didn't answer, so these are your top matches.");
   }
-  if (dropped.length) {
-    log("AI", `Guardrail removed ${dropped.length} AI pick(s) that broke an allergy or dislike rule, repeated, or were unknown: ${dropped.join(", ")}`);
-  }
-  if (picks.length < 3) {
-    const extra = AI.tonight().filter((e) => !picks.some((k) => k.recipeId === e.recipeId)).slice(0, 3 - picks.length);
-    if (extra.length) log("AI", `Topped up with ${extra.length} simulated pick(s) to show 3 recipes`);
-    picks.push(...extra);
-  }
-  return { picks: picks.slice(0, 3), model: data.model };
+  return { picks, model: data.model || null };
 }
 
 async function loadRealTonight(why) {
   const ticket = (state.tonightTicket = (state.tonightTicket || 0) + 1);
-  Object.assign(state.home, { list: [], mode: "tonight", title: "Suggested recipes tonight", subtitle: "", loading: true, highlight: null });
+  Object.assign(state.home, { list: [], mode: "tonight", title: "Suggested recipes tonight", subtitle: "", loading: true, error: null, highlight: null });
   if (state.screen === "home") render();
-  let picks;
+  let picks = [];
   try {
     const answer = await realTonight();
     picks = answer.picks;
     state.tonightSource = answer.model;
   } catch (error) {
-    log("AI", `Real AI failed (${error.message}). Showing simulated backup picks instead.`);
-    toast("The AI didn't answer, so these are backup picks.");
-    picks = AI.tonight();
+    if (ticket !== state.tonightTicket) return;
+    log("AI", `Couldn't load tonight's recipes (${error.message})`);
+    state.home.error = error.data && error.data.limitReached ? error.message : "Couldn't load recipes. Check your connection and try again.";
     state.tonightSource = null;
   }
   if (ticket !== state.tonightTicket) return;   // a newer request replaced this one
-  state.tonight = picks;
+  state.tonight = picks.length ? picks : null;
   state.home.loading = false;
   showRecipes(picks, { mode: "tonight", title: "Suggested recipes tonight", subtitle: tonightLabel(), why });
   if (state.screen === "home") render({ scrollTop: true });
@@ -1292,14 +1360,29 @@ function tapFilterChip(name) {
   applySearch(`${state.home.chip ? "Tapped" : "Turned off"} filter chip “${name}”`);
 }
 
-function applySearch(action) {
+async function applySearch(action) {
   const h = state.home;
   if (action) log("Recipe", action);
   if (!h.query.trim() && !h.chip) {
     showTonight("Search cleared");
   } else {
     const label = [h.query.trim() && `“${h.query.trim()}”`, h.chip].filter(Boolean).join(" + ");
-    const results = AI.search(h.query, h.chip);
+    let results;
+    if (BACKEND.available) {
+      const ticket = (state.searchTicket = (state.searchTicket || 0) + 1);
+      Object.assign(h, { loading: true, error: null, mode: "search", title: `Searching ${label}…`, subtitle: "" });
+      render({ scrollTop: true });
+      try {
+        results = (await recipeRequest("/api/recipes/search", { query: h.query, chip: h.chip })).results || [];
+      } catch (error) {
+        results = [];
+        h.error = "Couldn't search right now. Check your connection and try again.";
+      }
+      if (ticket !== state.searchTicket) return;
+      h.loading = false;
+    } else {
+      results = AI.search(h.query, h.chip);
+    }
     showRecipes(results, {
       mode: "search",
       title: `${results.length} recipe${results.length === 1 ? "" : "s"} for ${label}`,
@@ -1313,7 +1396,7 @@ function applySearch(action) {
 }
 
 function openRecipe(id) {
-  const r = SIM.recipes[id];
+  const r = recipeById(id);
   state.currentRecipe = id;
   state.review = { swapFor: null, swapTitle: "", pickDislike: false, notice: "" };
   log("Recipe", `Opened “${r.name}” (${matchPercent(id)}% match, ${r.minutes} min, predicted ${r.predictedRating})`);
@@ -1328,7 +1411,7 @@ function recipeMods(recipeId = state.currentRecipe) {
 }
 
 function ingredientByKey(key) {
-  return SIM.recipes[state.currentRecipe].ingredients.find((i) => i.key === key);
+  return recipeById(state.currentRecipe).ingredients.find((i) => i.key === key);
 }
 
 function markMissing(key) {
@@ -1347,7 +1430,7 @@ function markMissing(key) {
   mods[key] = { status: "missing" };
   const item = state.inventory.find((i) => i.id === ing.invId);
   if (item) item.status = "missing";
-  log("Inventory", `Marked ${ing.name} as Missing in “${SIM.recipes[state.currentRecipe].name}” (removed from inventory; match ${before}% → ${matchPercent(state.currentRecipe)}%)`);
+  log("Inventory", `Marked ${ing.name} as Missing in “${recipeById(state.currentRecipe).name}” (removed from inventory; match ${before}% → ${matchPercent(state.currentRecipe)}%)`);
   const { allowed } = AI.swapOptions(key);
   log("AI", `Suggested swaps for ${ing.name}: ${allowed.map((o) => o.name).join(", ")}`);
   state.review.swapFor = key;
@@ -1364,9 +1447,38 @@ function openSwap(key) {
   render();
 }
 
+/* Ask the server (and its AI) for swaps for one ingredient, once per recipe and ingredient */
+async function loadSwaps(recipeId, ingKey) {
+  state.swapCache = state.swapCache || {};
+  const cacheKey = `${recipeId}|${ingKey}`;
+  state.swapCache[cacheKey] = { allowed: [], hidden: [], loading: true };
+  const r = recipeById(recipeId);
+  const ing = r.ingredients.find((i) => i.key === ingKey);
+  const leaveOut = { name: "Leave it out", note: "Skip it", invId: null, allergens: [] };
+  try {
+    const res = await apiFetch("/api/swaps", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        recipeName: r.name,
+        ingredient: { name: ing.name, qty: ing.qty },
+        otherIngredients: r.ingredients.filter((i) => i.key !== ingKey).map((i) => i.name),
+        inventory: state.inventory.filter((i) => inventoryItem(i.id)).map((i) => ({ id: i.id, name: i.name })),
+        prefs: { allergies: state.prefs.allergies, dislikes: state.prefs.dislikes },
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.limitReached ? data.error : "Couldn't get swap ideas right now.");
+    state.swapCache[cacheKey] = { allowed: data.options || [leaveOut], hidden: data.hidden || [] };
+    log("AI", `Suggested swaps for ${ing.name}: ${(data.options || []).map((o) => o.name).join(", ")}${(data.hidden || []).length ? ` (hidden for allergies/dislikes: ${data.hidden.map((o) => o.name).join(", ")})` : ""}`);
+  } catch (error) {
+    state.swapCache[cacheKey] = { allowed: [leaveOut], hidden: [], error: error.message };
+  }
+  if (state.screen === "recipe" && state.currentRecipe === recipeId) render();
+}
+
 function chooseSwap(key, index) {
   const ing = ingredientByKey(key);
-  const option = index >= 0 ? SIM.swaps[key][index] : { name: "Leave it out", invId: null, allergens: [] };
+  const option = AI.swapOptions(key).allowed[index] || { name: "Leave it out", invId: null, allergens: [] };
   const before = matchPercent(state.currentRecipe);
   const sub = { ...option, leftOut: option.name === "Leave it out" };
   recipeMods()[key] = { status: "swapped", sub };
@@ -1374,7 +1486,7 @@ function chooseSwap(key, index) {
   state.review.notice = sub.leftOut
     ? `✏️ Recipe updated: leaving out the ${ing.name.toLowerCase()}. Steps will reflect this.`
     : `✏️ Recipe updated to use ${sub.name.toLowerCase()} instead of ${ing.name.toLowerCase()}. Steps will reflect this.`;
-  log("Recipe", `Swapped ${ing.name} → ${sub.name} in “${SIM.recipes[state.currentRecipe].name}” (grocery match ${before}% → ${matchPercent(state.currentRecipe)}%)`);
+  log("Recipe", `Swapped ${ing.name} → ${sub.name} in “${recipeById(state.currentRecipe).name}” (grocery match ${before}% → ${matchPercent(state.currentRecipe)}%)`);
   render();
 }
 
@@ -1392,13 +1504,14 @@ function answerFreshness(invId, answer) {
   if (answer === "yes") {
     log("Feedback", `Freshness check: ${item.name} looks and smells fresh (Yes)`);
   } else {
+    const wording = freshnessWording(invId);   // before the item is marked spoiled
     item.status = "spoiled";
+    item.stock = "spoiled";                    // saved as spoiled: a real outcome for the freshness estimates
     log("Feedback", `Freshness check: ${item.name} is NOT fresh (No). Marked as spoiled in inventory (spoilage data recorded)`);
-    const key = SIM.recipes[state.currentRecipe].ingredients.find((i) => i.invId === invId).key;
-    const check = SIM.freshnessCheck[invId];
-    log("AI", `Suggested swap for ${item.name}: ${check.suggestedSwap}`);
+    const key = recipeById(state.currentRecipe).ingredients.find((i) => i.invId === invId).key;
+    if (wording.suggestedSwap) log("AI", `Suggested swap for ${item.name}: ${wording.suggestedSwap}`);
     state.review.swapFor = key;
-    state.review.swapTitle = check.spoiledMessage;
+    state.review.swapTitle = wording.spoiledMessage;
   }
   render();
 }
@@ -1410,7 +1523,7 @@ function cookNow() {
     document.getElementById("freshCheck").scrollIntoView({ behavior: "smooth", block: "center" });
     return;
   }
-  const r = SIM.recipes[state.currentRecipe];
+  const r = recipeById(state.currentRecipe);
   const changes = currentIngredients(r.id).filter((i) => i.swappedFrom || i.markedMissing)
     .map((i) => (i.swappedFrom ? `${i.swappedFrom} → ${i.name}` : `${i.name} missing`));
   log("Recipe", `Tapped Cook now: “${r.name}” (${matchPercent(r.id)}% match${changes.length ? "; changes: " + changes.join(", ") : ""})`);
@@ -1432,34 +1545,45 @@ function replaceInLists(id, replacement) {
 }
 
 /* Save for later → moves to the saved list and a new recipe takes its place */
-function saveForLater() {
+async function saveForLater() {
   const id = state.currentRecipe;
-  const r = SIM.recipes[id];
+  const r = recipeById(id);
   state.saved.push(id);
-  const shown = state.home.list.concat(state.tonight || []).some((e) => e.recipeId === id);
-  const replacement = shown ? AI.nextRecipe() : null;
+  const shown = onScreenIds().includes(id);
+  let replacement = null;
+  if (shown && BACKEND.available) {
+    try { replacement = (await recipeRequest("/api/recipes/next", {}, onScreenIds())).results[0] || null; } catch {}
+  } else if (shown) {
+    replacement = AI.nextRecipe();
+  }
   replaceInLists(id, replacement);
   state.home.highlight = replacement && replacement.recipeId;
   log("Recipe", `Saved “${r.name}” for later (moved to Saved list)`);
   if (replacement) {
-    log("AI", `Replaced it on home with “${SIM.recipes[replacement.recipeId].name}” (${matchPercent(replacement.recipeId)}% match; reason: “${replacement.reason}”)`);
+    log("AI", `Replaced it on home with “${recipeById(replacement.recipeId).name}” (${matchPercent(replacement.recipeId)}% match; reason: “${replacement.reason}”)`);
   }
   go("home");
   toast(`Saved “${r.name}” for later.${replacement ? " Here's a new suggestion in its place." : ""}`);
 }
 
 /* Feedback prompts: Too hard, Too long, Don't like an ingredient, Not in the mood, Show similar */
-function giveFeedback(n) {
+async function giveFeedback(n) {
   const prompt = SIM.feedbackPrompts[n];
   const id = state.currentRecipe;
-  const r = SIM.recipes[id];
+  const r = recipeById(id);
   if (prompt === "Don't like an ingredient") {
     state.review.pickDislike = !state.review.pickDislike;
     render();
     return;
   }
   if (prompt === "Show similar") {
-    const list = AI.similarTo(id);
+    let list = [];
+    if (BACKEND.available) {
+      try { list = (await recipeRequest("/api/recipes/similar", { recipeId: id })).results || []; }
+      catch { toast("Couldn't load similar recipes. Try again."); return; }
+    } else {
+      list = AI.similarTo(id);
+    }
     log("Feedback", `“Show similar” on “${r.name}”`);
     showRecipes(list, { mode: "similar", title: `Similar to ${r.name}`, subtitle: "Still ranked by what you have and what's expiring soon", why: "Show similar" });
     state.home.highlight = null;
@@ -1471,14 +1595,24 @@ function giveFeedback(n) {
 
 function dislikeIngredient(key) {
   const ing = ingredientByKey(key);
-  replaceAfterFeedback("Don't like an ingredient", state.currentRecipe, key, `“Don't like an ingredient” (${ing.name}) on “${SIM.recipes[state.currentRecipe].name}”`);
+  replaceAfterFeedback("Don't like an ingredient", state.currentRecipe, key, `“Don't like an ingredient” (${ing.name}) on “${recipeById(state.currentRecipe).name}”`);
 }
 
-function replaceAfterFeedback(prompt, id, ingKey, description) {
+async function replaceAfterFeedback(prompt, id, ingKey, description) {
   log("Feedback", description);
   state.rejected.push(id);
+  state.rejectedReasons = { ...(state.rejectedReasons || {}), [id]: ingKey ? `${prompt}: ${(ingredientByKey(ingKey) || {}).name || ingKey}` : prompt };
   state.saved = state.saved.filter((x) => x !== id);       // feedback on a saved recipe takes it off the saved list
-  const replacement = AI.replacementFor(prompt, id, ingKey);
+  let replacement = null;
+  if (BACKEND.available) {
+    try {
+      replacement = (await recipeRequest("/api/recipes/replacement", { recipeId: id, prompt, ingKey }, onScreenIds())).results[0] || null;
+    } catch {
+      toast("Couldn't find a replacement right now.");
+    }
+  } else {
+    replacement = AI.replacementFor(prompt, id, ingKey);
+  }
   let message;
   if (replacement) {
     if (!replaceInLists(id, replacement)) {                  // opened from Saved: new pick goes on top, list keeps its size
@@ -1486,12 +1620,12 @@ function replaceAfterFeedback(prompt, id, ingKey, description) {
       if (state.home.list.length > (state.home.mode === "tonight" ? 3 : 5)) state.home.list.pop();
     }
     state.home.highlight = replacement.recipeId;
-    const n = SIM.recipes[replacement.recipeId];
-    log("AI", `Replaced “${SIM.recipes[id].name}” with “${n.name}” (${n.stepCount} steps, ${n.minutes} min; reason: “${replacement.reason}”)`);
+    const n = recipeById(replacement.recipeId);
+    log("AI", `Replaced “${recipeById(id).name}” with “${n.name}” (${n.stepCount} steps, ${n.minutes} min; reason: “${replacement.reason}”)`);
     message = `Got it. We swapped in ${n.name}.`;
   } else {
     replaceInLists(id, null);
-    log("AI", `No replacement found for “${SIM.recipes[id].name}”; removed it`);
+    log("AI", `No replacement found for “${recipeById(id).name}”; removed it`);
     message = "Got it. We removed that recipe.";
   }
   go("home");
@@ -1502,7 +1636,7 @@ function replaceAfterFeedback(prompt, id, ingKey, description) {
 function startCooking() {
   state.cook = { recipeId: state.currentRecipe, step: 0, issueOpen: false, issueKey: null, notice: "",
     wentBad: [], wentBadIds: [], usedBeforeBad: [], photo: false, saved: false, process: [], comment: "" };
-  log("Cooking", `Started cooking “${SIM.recipes[state.currentRecipe].name}” (step 1 of ${SIM.recipes[state.currentRecipe].steps.length})`);
+  log("Cooking", `Started cooking “${recipeById(state.currentRecipe).name}” (step 1 of ${recipeById(state.currentRecipe).steps.length})`);
   go("cook");
 }
 
@@ -1511,13 +1645,13 @@ function cookNext() {
   c.step += 1;
   c.issueOpen = false;
   c.notice = "";
-  log("Cooking", `Next → step ${c.step + 1} of ${SIM.recipes[c.recipeId].steps.length}`);
+  log("Cooking", `Next → step ${c.step + 1} of ${recipeById(c.recipeId).steps.length}`);
   render({ scrollTop: true });
 }
 
 function cookBack() {
   state.cook.step -= 1;
-  log("Cooking", `Back → step ${state.cook.step + 1} of ${SIM.recipes[state.cook.recipeId].steps.length}`);
+  log("Cooking", `Back → step ${state.cook.step + 1} of ${recipeById(state.cook.recipeId).steps.length}`);
   state.cook.issueOpen = false;
   render({ scrollTop: true });
 }
@@ -1566,7 +1700,7 @@ function reportIssue(type) {
     if (unsafe) message = `Leave out the ${ing.name.toLowerCase()} and carry on. (We skipped a substitute that you don't have or are allergic to.)`;
     sub = { name: "Leave it out", invId: null, allergens: [], leftOut: true };
   }
-  const original = SIM.recipes[c.recipeId].ingredients.find((i) => i.key === ing.key);
+  const original = recipeById(c.recipeId).ingredients.find((i) => i.key === ing.key);
   recipeMods(c.recipeId)[ing.key] = { status: "swapped", sub: { ...sub, leftOut: !!sub.leftOut || sub.name === "Leave it out" } };
   // keep "instead of" pointing at the recipe's original ingredient
   if (original.name !== ing.name) log("Cooking", `(${ing.name} had replaced ${original.name} earlier)`);
@@ -1587,7 +1721,7 @@ function reportIssue(type) {
 
 function cookDone() {
   const c = state.cook;
-  const r = SIM.recipes[c.recipeId];
+  const r = recipeById(c.recipeId);
   const usedItems = currentIngredients(c.recipeId).map((i) => inventoryItem(i.invId)).filter(Boolean);
   const unique = [...new Map(usedItems.map((i) => [i.id, i])).values()];
   c.usedBeforeBad = unique.filter((i) => ["urgent", "soon"].includes(i.urgency)).map((i) => i.name.toLowerCase().replace("baby ", ""));
@@ -1620,7 +1754,7 @@ function updateCookbookEntry() {
   const c = state.cook;
   const swaps = currentIngredients(c.recipeId).filter((i) => i.swappedFrom)
     .map((i) => (i.leftOut ? `left out ${i.swappedFrom}` : `${i.swappedFrom} → ${i.name}`));
-  const entry = { recipeId: c.recipeId, name: SIM.recipes[c.recipeId].name, swaps, photo: c.photo };
+  const entry = { recipeId: c.recipeId, name: recipeById(c.recipeId).name, swaps, photo: c.photo };
   state.cookbook = state.cookbook.filter((e) => e.recipeId !== c.recipeId).concat(entry);
 }
 
@@ -1643,7 +1777,7 @@ function finishWrapUp() {
 /* ---- Step 7: Later follow-up. A "Next day" button simulates the notification. ---- */
 screens.later = () => {
   const L = SIM.later;
-  const r = SIM.recipes[state.cook.recipeId];
+  const r = recipeById(state.cook.recipeId);
   return `
     <div class="later-hero"><div class="welcome-art">🌙</div><h2>${L.title}</h2><p class="muted center">${L.body}</p></div>
     <button class="btn primary block" onclick="nextDay()">⏭ ${L.nextDayButton}</button>
@@ -1652,7 +1786,7 @@ screens.later = () => {
 
 screens.notification = () => {
   const L = SIM.later;
-  const r = SIM.recipes[state.cook.recipeId];
+  const r = recipeById(state.cook.recipeId);
   return `
     <div class="later-hero"><p class="muted center">${L.notificationTime}</p></div>
     <button class="notification" onclick="openFollowUp()">
@@ -1675,7 +1809,7 @@ function followUpItems() {
 screens.followUp = () => {
   const F = SIM.followUp;
   const f = state.follow;
-  const r = SIM.recipes[state.cook.recipeId];
+  const r = recipeById(state.cook.recipeId);
   const items = followUpItems();
   const faces = F.tasteOptions.map((o, n) => `
     <button class="face ${f.taste === n ? "on" : ""}" onclick="pickTaste(${n})"><span>${o.face}</span><small>${o.label}</small></button>`).join("");
@@ -1714,7 +1848,7 @@ screens.progress = () => {
 
 /* Step 7 actions */
 function nextDay() {
-  log("Follow-up", "Tapped “Next day” (simulated notification: “" + SIM.later.notificationText.replace("{recipe}", SIM.recipes[state.cook.recipeId].name) + "”)");
+  log("Follow-up", "Tapped “Next day” (simulated notification: “" + SIM.later.notificationText.replace("{recipe}", recipeById(state.cook.recipeId).name) + "”)");
   go("notification");
 }
 
@@ -1774,7 +1908,7 @@ function saveFollowUp() {
   const f = state.follow;
   const F = SIM.followUp;
   const c = state.cook;
-  const r = SIM.recipes[c.recipeId];
+  const r = recipeById(c.recipeId);
   f.comment = document.getElementById("followComment").value.trim();
   const taste = f.taste === null ? null : F.tasteOptions[f.taste];
   log("Feedback", `Follow-up saved: taste ${taste ? taste.label : "not answered"}${taste ? ` (${taste.score}/5 vs predicted ${r.predictedRating})` : ""}; recipe: ${f.recipe.join(", ") || "none"}${f.comment ? `; comment: “${f.comment}”` : ""}`);
