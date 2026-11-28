@@ -366,8 +366,8 @@ async function handleImageStep(req, res, { step, prefix, run, toResponse }) {
     writeLog({
       type: "ai_request", step, provider: config.provider, model: result.model,
       latencyMs: Date.now() - started, imageFile,
-      request: withoutImageData(result.request),
-      output: { ...payload, stopReason: result.stopReason, content: result.content },
+      request: detail(withoutImageData(result.request)),
+      output: detail({ ...payload, stopReason: result.stopReason, content: result.content }),
       confidence: "per item: high, medium or low (the model's own rating of what the item is, not a probability)",
       usage: result.usage,
     });
@@ -377,7 +377,7 @@ async function handleImageStep(req, res, { step, prefix, run, toResponse }) {
     writeLog({
       type: "ai_error", step, provider: config.provider, model: config.photoModel || config.model,
       latencyMs: Date.now() - started, imageFile, error: message,
-      output: error.result ? { stopReason: error.result.stopReason, content: error.result.content } : null,
+      output: detail(error.result ? { stopReason: error.result.stopReason, content: error.result.content } : null),
     });
     console.error(`AI error: ${message}`);
     sendJson(res, 502, { error: message });
@@ -566,7 +566,7 @@ async function handleGmailScan(req, res) {
   try {
     const list = await gmailGet(req, res, session, `/messages?q=${encodeURIComponent(query)}&maxResults=${max}`);
     const ids = (list.messages || []).map((m) => m.id);
-    writeLog({ type: "gmail", event: "search", query, found: ids.length });
+    writeLog({ type: "gmail", event: "search", query: detail(query), found: ids.length });
     // Read the emails at the same time, so the scan stays fast (and inside Vercel's time limit)
     const emails = await Promise.all(ids.map(async (id) => {
       const message = await gmailGet(req, res, session, `/messages/${id}?format=full`);
@@ -577,16 +577,16 @@ async function handleGmailScan(req, res) {
         const result = await readReceipt({ text: messageText(message), today: body.today, ...meta }, config);
         writeLog({
           type: "ai_request", step: "email_receipt", provider: config.provider, model: result.model,
-          latencyMs: Date.now() - started, email: meta,
-          request: result.request,
-          output: { store: result.store, date: result.date, lines: result.lines, problem: result.problem, stopReason: result.stopReason },
+          latencyMs: Date.now() - started, email: detail(meta),
+          request: detail(result.request),
+          output: detail({ store: result.store, date: result.date, lines: result.lines, problem: result.problem, stopReason: result.stopReason }),
           confidence: "per item: high, medium or low (the model's own rating of what the item is, not a probability)",
           usage: result.usage,
         });
         return { ...meta, store: result.store, purchaseDate: result.date, lines: result.lines, problem: result.problem };
       } catch (error) {
         const message = explainError(error);
-        writeLog({ type: "ai_error", step: "email_receipt", model: config.model, latencyMs: Date.now() - started, email: meta, error: message });
+        writeLog({ type: "ai_error", step: "email_receipt", model: config.model, latencyMs: Date.now() - started, email: detail(meta), error: message });
         return { ...meta, lines: [], error: message };
       }
     }));
@@ -618,7 +618,7 @@ function serveLogImage(req, res) {
   fs.createReadStream(file).pipe(res);
 }
 
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon" };
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".webmanifest": "application/manifest+json", ".json": "application/json" };
 
 function serveStatic(req, res) {
   const urlPath = decodeURIComponent(new URL(req.url, "http://localhost").pathname);

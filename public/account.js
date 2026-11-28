@@ -27,6 +27,8 @@ async function bootAccount() {
     go("welcome");
     return;
   }
+  // The on-screen log is for testing: shown on a laptop, hidden on the live app unless ?debug=1
+  if (s.accounts !== "local" && !/[?&]debug=1/.test(location.search)) document.body.classList.add("no-log");
   log("AI", s.mode === "real" ? `Real AI is on (${s.model})` : `Simulated AI (${s.reason})`);
   if (!s.signedIn) {
     go("signIn");
@@ -316,4 +318,9 @@ async function openProgress() {
     averageRating: p.averageRating == null ? "Not rated yet" : `${p.averageRating.toFixed(1)} / 5`,
   };
   go("progress");
+}
+
+/* Installable on phones ("Add to Home Screen"). Only over http(s), and never on the laptop's plain file. */
+if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
 }

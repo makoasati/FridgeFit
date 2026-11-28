@@ -507,3 +507,6 @@ a.btn.block { display: flex; }
 .followup-card small { color: var(--muted); }
 .followup-card .chev { margin-left: auto; color: var(--muted); font-size: 20px; }
 .home-actions { margin: 0 0 12px; }
+
+/* Live app: the testing log is hidden (add ?debug=1 to the address to see it) */
+body.no-log .log-panel, body.no-log .log-toggle { display: none !important; }

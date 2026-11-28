@@ -268,7 +268,9 @@ screens.email = () => {
       <div class="expect-card">
         <div class="expect-row"><span class="expect-icon">🔒</span><div><b>Read-only.</b><span>FridgeFit can read your email but can't send, delete or change anything. You can disconnect any time.</span></div></div>
         <div class="expect-row"><span class="expect-icon">🧾</span><div><b>Only grocery receipts and orders.</b><span>We search the last 3 weeks for receipts and orders from grocery stores and delivery apps, and read only those.</span></div></div>
+        <div class="expect-row"><span class="expect-icon">🤖</span><div><b>Read by AI, then forgotten.</b><span>Matching emails are sent to our AI provider (Anthropic) to pick out the food. We don't store the email text, use it for ads, sell it, or use it to train AI models.</span></div></div>
       </div>
+      <p class="small-text muted">FridgeFit's use of information received from Google APIs will adhere to the Google API Services User Data Policy, including the Limited Use requirements. <a href="/privacy.html" target="_blank" rel="noopener">Privacy policy</a></p>
       <button class="btn primary block" onclick="connectGmail()">Connect Gmail</button>`;
   } else {
     body = `
