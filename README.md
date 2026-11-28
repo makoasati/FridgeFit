@@ -39,7 +39,7 @@ Only you can do these, because they need your accounts. Everything else is in th
 
 **Pick the address first.** In Vercel → Project → Settings → Domains, you can add a free `something.vercel.app` name if it isn't taken (for example `fridgefit-app.vercel.app`). Below, `YOUR-APP.vercel.app` means that address.
 
-1. **Supabase** ([supabase.com](https://supabase.com), free tier). Create two projects, `fridgefit-dev` and `fridgefit-prod`. For each, from Project Settings:
+1. **Supabase** ([supabase.com](https://supabase.com), free tier). Create a project (one is enough to launch; a separate test project can come later). Free accounts get 2 free projects, so if yours are taken, sign up with FridgeFit's own Gmail account instead. For each, from Project Settings:
    - **API:** `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` and `SUPABASE_SECRET_KEY`.
    - **Database → Connection string (Session pooler):** `DATABASE_URL`.
    
