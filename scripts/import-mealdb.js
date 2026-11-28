@@ -56,7 +56,12 @@ async function download() {
 
 /* ------------------------------ 2. clean up ------------------------------ */
 
-const titleCase = (s) => String(s || "").trim().replace(/\s+/g, " ").replace(/\b([a-z])/g, (c) => c.toUpperCase());
+// TheMealDB names are already capitalized: only tidy the spacing and make sure the first letter is a
+// capital. (Capitalizing after every word boundary broke accented words: "Jamón" became "JamóN".)
+const titleCase = (s) => {
+  const t = String(s || "").trim().replace(/\s+/g, " ");
+  return t ? t[0].toUpperCase() + t.slice(1) : t;
+};
 const slug = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
 export function splitSteps(text) {

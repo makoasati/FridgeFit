@@ -145,8 +145,11 @@
   // ("red cabbage" / "cabbage"). "Sweet potato" isn't "potato" and "peanut butter" isn't "butter":
   // the extra words have to be harmless descriptions.
   function sameFood(a, b) {
-    const x = standardName(a);
-    const y = standardName(b);
+    return sameStandard(standardName(a), standardName(b));
+  }
+
+  // The same check on names that are already standard (fast: used when matching a whole catalog)
+  function sameStandard(x, y) {
     if (!x || !y) return false;
     if (x === y) return true;
     const xs = x.split(" ");
@@ -220,6 +223,6 @@
     return HIGH_RISK.test(standardName(name)) || /\b(leftover|cooked|deli|fish|seafood|meat)\b/i.test(String(name || ""));
   }
 
-  const api = { standardName, sameFood, isPantryStaple, allergensFor, allergyHits, dislikesFor, isHighRisk, ALLERGY_RULES, DISLIKE_RULES };
+  const api = { standardName, sameFood, sameStandard, isPantryStaple, allergensFor, allergyHits, dislikesFor, isHighRisk, ALLERGY_RULES, DISLIKE_RULES };
   (typeof window !== "undefined" ? window : globalThis).FFFood = api;
 })();
