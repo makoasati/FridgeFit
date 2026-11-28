@@ -45,6 +45,7 @@ try {
   console.log(applied ? `${applied} migration(s) applied.` : "Database is up to date.");
 } catch (error) {
   console.error(`Migration error: ${error.message}`);
+  if (/password authentication failed/.test(error.message)) console.error("Check DATABASE_URL: replace [YOUR-PASSWORD] including the brackets, and percent-encode symbols in the password (or reset it to letters and numbers).");
   process.exitCode = 1;
 } finally {
   await client.end().catch(() => {});
