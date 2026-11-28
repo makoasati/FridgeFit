@@ -1,0 +1,89 @@
+<!doctype html>
+<!--
+  Draft, not legal advice. Before publishing:
+  - Fill every [BRACKETED] placeholder.
+  - This describes the live app on the live-v1 branch: Supabase accounts, saved data, no photo storage
+    and no email text in hosted logs, account deletion. Check it still matches the code before launch.
+  - Gmail is invite-only (testers in Google Cloud and GMAIL_BETA_EMAILS) until Google verification and
+    the CASA security assessment are complete.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy policy · FridgeFit</title>
+  <link rel="stylesheet" href="legal.css">
+</head>
+<body>
+<main>
+  <header><a href="/">🌿 FridgeFit</a></header>
+  <p class="draft">Draft, not legal advice. Review before publishing.</p>
+  <h1>Privacy policy</h1>
+  <p class="muted">Effective [EFFECTIVE DATE]</p>
+
+  <p>FridgeFit suggests recipes from the food you already have, starting with what's about to go bad. This page explains what we collect, why, who helps us run the app, and how to delete everything. FridgeFit is run by [COMPANY NAME] ("we"). Questions: <a href="mailto:privacy@[DOMAIN]">privacy@[DOMAIN]</a>.</p>
+
+  <h2>What we collect, and why</h2>
+  <ul>
+    <li><b>Your account.</b> Your email address, from signing in with an email link or with Google. We use it to sign you in and keep your data together.</li>
+    <li><b>Your tastes.</b> The cuisines, dislikes, allergies, cooking skill, time and budget you choose, and your Yes/No answers on example dishes. We use them to pick and filter recipes. Allergies are used to remove recipes and swaps that contain them.</li>
+    <li><b>Your groceries.</b> The food items on your list, with amounts, purchase dates and estimated freshness, and whether each was used, went bad or was removed. We use this to suggest recipes and to improve freshness estimates.</li>
+    <li><b>What you cook.</b> Meals you cook, ingredient swaps, ratings, follow-up answers and notes, and recipes you save or reject (with the reason you tap). We use this to make future suggestions fit you better and to show your progress.</li>
+    <li><b>How you use the app.</b> A record of taps and feedback inside the app (for example "opened a recipe" or "marked spinach missing"), and a count of your AI requests each day so we can apply a daily limit.</li>
+  </ul>
+
+  <h2>Photos and receipts you add</h2>
+  <p>When you snap a receipt or your fridge, or paste a receipt email, it is sent to our AI provider (Anthropic) to read the items. On the live app we don't store your photos or the text you paste: we keep only the list of food items you confirm. You review that list before it's saved and can change or remove anything.</p>
+
+  <h2>Gmail (optional, invite-only for now)</h2>
+  <div class="callout">
+    <p>If you choose to connect Gmail, FridgeFit asks Google for <b>read-only</b> access. We use it for one thing: finding grocery receipts and order confirmations from the last 3 weeks, and reading the food items from them. We can't send, delete or change your email.</p>
+    <ul>
+      <li>Only messages that look like grocery receipts or orders are read, and their text is sent to Anthropic to pick out the food items. We don't store the email text.</li>
+      <li>We don't use Gmail data for advertising, we don't sell it, and we don't use it to train AI or machine learning models.</li>
+      <li>No person at FridgeFit reads your email, except with your explicit permission, when needed for security, or when the law requires it.</li>
+      <li>Your Gmail sign-in is kept in an encrypted cookie in your browser. You can disconnect at any time in the app (which also revokes our access with Google), or from your Google Account's security settings.</li>
+    </ul>
+    <p><b>FridgeFit's use of information received from Google APIs will adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener">Google API Services User Data Policy</a>, including the Limited Use requirements.</b></p>
+  </div>
+
+  <h2>Forwarding receipts by email</h2>
+  <p>You can forward receipts to FridgeFit's own email address ([FORWARD INBOX ADDRESS]). We read only what arrives there. Each email is matched to your account by the address it was forwarded from: your sign-in email, or another address you confirm by sending us a code from it. Forwarded emails are sent to Anthropic to pick out the food items, then marked as read for you so they're never added twice; we don't keep their text in our database. To stop, stop forwarding and remove the address in the app.</p>
+
+  <h2>Outlook (optional)</h2>
+  <p>If you connect Outlook or Hotmail, FridgeFit asks Microsoft for <b>read-only</b> access to your mail (the Mail.Read permission). We use it only to find grocery receipts and order emails from the last 3 weeks and read the food items from them. Matching emails are sent to Anthropic to pick out the food; we don't store the email text, use it for ads, sell it, or use it to train AI models. Your Outlook sign-in is kept in an encrypted cookie in your browser. Disconnect at any time in the app, and remove FridgeFit from the apps connected to your Microsoft account in your Microsoft account's privacy settings.</p>
+
+  <h2>Who helps us run FridgeFit</h2>
+  <ul>
+    <li><b>Vercel</b> hosts the app.</li>
+    <li><b>Supabase</b> stores your account and data, and handles sign-in.</li>
+    <li><b>Anthropic</b> provides the AI that reads receipts, photos and emails, picks tonight's recipes and suggests swaps. It receives only what's needed for each request.</li>
+    <li><b>Google</b> provides "Continue with Google" sign-in, the Gmail account that receives forwarded receipts, and, if you connect it, Gmail.</li>
+    <li><b>Microsoft</b> provides Outlook sign-in, if you connect Outlook.</li>
+    <li><b>[EMAIL PROVIDER]</b> sends sign-in emails.</li>
+    <li><b>TheMealDB</b> is where our recipes come from. We don't send it any of your data.</li>
+  </ul>
+  <p>We don't sell your data, and we don't share it for advertising.</p>
+
+  <h2>How long we keep it</h2>
+  <p>We keep your data while you have an account. Records of AI requests (timing, model and token counts, without your photos or email text) are kept by our hosting provider for up to [LOG RETENTION, e.g. 30 days].</p>
+
+  <h2>Deleting your data</h2>
+  <p>In the app, open your account (👤) and choose <b>Delete my account</b>. This deletes your account, tastes, allergies, groceries, saved and rejected recipes, meals, ratings, history and forwarding addresses, and disconnects Gmail and Outlook. It can't be undone. You can also email <a href="mailto:privacy@[DOMAIN]">privacy@[DOMAIN]</a>.</p>
+
+  <h2>Cookies</h2>
+  <p>We use only the cookies the app needs: one to keep you signed in, a short-lived one during sign-in, and, if you connect Gmail or Outlook, one holding that encrypted sign-in. No advertising or tracking cookies.</p>
+
+  <h2>Food safety</h2>
+  <p>Freshness ranges are estimates, not guarantees, and allergen tags can be wrong. Always check your food and the labels before eating. See our <a href="/terms.html">terms</a>.</p>
+
+  <h2>Children</h2>
+  <p>FridgeFit isn't meant for children under 13, and we don't knowingly collect their data.</p>
+
+  <h2>Changes</h2>
+  <p>If we change this policy, we'll update the date at the top, and tell you in the app if the change is significant.</p>
+
+  <nav class="links"><a href="/">Back to FridgeFit</a><a href="/terms.html">Terms of use</a></nav>
+</main>
+</body>
+</html>

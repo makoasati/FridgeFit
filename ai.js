@@ -1,12 +1,11 @@
-// The real AI steps in FridgeFit:
-//   1. pickTonightRecipes: choose tonight's 3 recipes and write the reason on each card
+// The AI steps in FridgeFit:
+//   1. pickTonightRecipes: choose tonight's 3 recipes from a code-built shortlist and write the reason on each card
 //   2. detectPhotoItems: list the perishables in a fridge or pantry photo, and mark what it can't identify
-//   3. readReceipt: read a receipt photo or a grocery order email, line by line
-// Everything else in the app stays simulated (see public/simulated_responses.js).
+//   3. readReceipt: read a receipt photo, a grocery order email, or pasted email text, line by line
+//   4. enrichRecipes: one-off tidy-up of imported recipes (scripts/import-mealdb.js --enrich)
+//   5. suggestSwaps: substitutes for one ingredient
+// Matching food to recipes happens in code (public/lib/food.js, lib/rank.js), not here.
 import Anthropic from "@anthropic-ai/sdk";
-
-// The food ids the recipe catalog knows about. Items that match one of these can be used by recipes.
-export const KNOWN_ITEMS = ["spinach", "tomatoes", "chicken", "feta", "yogurt", "eggs"];
 
 /* ------------------------------ shared ------------------------------ */
 
@@ -51,14 +50,12 @@ const today = () => new Date().toLocaleDateString("en-CA");
 // Freshness comes back as whole numbers of days. The app turns them into the label the user sees,
 // so the wording stays consistent and the date arithmetic is done in code, not by the model.
 const ITEM_RULES = `- name: what it is, in plain words, as specific as you can (for example "Baby spinach" or "Bell peppers").
-- matchesKnownItem: use one of these if it is clearly that food, otherwise "none": spinach (baby spinach or other loose leafy greens like it), tomatoes (fresh tomatoes, including cherry tomatoes), chicken (raw chicken), feta, yogurt, eggs.
 - category: Produce, Meat (including fish), Dairy (including eggs) or Other.
 - amount: a rough amount, for example "1 bag", "about 6" or "half a tub".
 - confidence: how sure you are about what the item is (not how fresh it is). high when you are sure, medium when it is partly hidden or the label is hard to read, low when you are guessing.`;
 
 const itemProperties = {
   name: { type: "string" },
-  matchesKnownItem: { type: "string", enum: [...KNOWN_ITEMS, "none"] },
   category: { type: "string", enum: ["Produce", "Meat", "Dairy", "Other"] },
   amount: { type: "string" },
   confidence: { type: "string", enum: ["high", "medium", "low"] },
@@ -70,14 +67,15 @@ const receiptDays = { fridgeLifeMin: { type: "integer" }, fridgeLifeMax: { type:
 
 export const TONIGHT_PROMPT = `You pick tonight's dinner recipes inside FridgeFit, an app that helps busy people cook with what they already have, starting with food that is about to go bad.
 
-You get the user's perishables (with estimated freshness), their quiz answers, the example dishes they said Yes or No to, and a catalog of recipes. Each catalog recipe lists which of the user's perishables it uses, what the user would still need to buy, and its allergens.
+You get the user's perishables (with estimated freshness), their quiz answers, the example dishes they said Yes or No to, how they rated recent meals (if any), and a shortlist of recipes already filtered for their allergies and ranked by how well they use what's in the kitchen. Each recipe lists which of the user's perishables it uses, what the user would still need to buy, its category (a dessert or side isn't dinner on its own) and its allergens.
 
 Choose exactly 3 different recipes from the catalog, best first, and return them by calling the suggest_recipes tool. How to choose:
 - Never choose a recipe that contains one of the user's allergies or a disliked ingredient.
 - Prefer recipes that use the perishables closest to going bad (urgency: urgent, then soon, then week, then long).
 - Prefer recipes the user can make with what they have. A recipe that needs something they would have to buy should rank lower.
 - Respect the time they have tonight and their cooking skill.
-- Lean toward the cuisines they picked and dishes like the ones they said Yes to.
+- Lean toward the cuisines they picked, dishes like the ones they said Yes to, and dishes like the meals they rated highly. Steer away from ones like meals they rated low.
+- Tonight is dinner: prefer a main dish over a dessert, side or starter.
 - Don't build tonight's meal around food whose freshness says it is past its usual fridge life. The user may not have it anymore.
 
 For each pick, write the reason the user will see on the recipe card: one short sentence, under 15 words, in plain words. Name the perishables it uses and how soon they go bad, using only what the data says, for example "Uses the spinach that needs using in 1 to 2 days, plus your tomatoes". Freshness is an estimate, so never give exact dates or say food is safe. No exclamation marks.`;
@@ -223,7 +221,7 @@ List every purchased item. Skip totals, subtotals, tax, payment, savings, loyalt
 For perishable lines, also fill in:
 ${ITEM_RULES}
 - fridgeLifeMin and fridgeLifeMax: how many days this food usually keeps in the fridge after it's bought, as whole numbers, for example 5 and 7 for baby spinach. Count from the day of purchase, not from today, and don't adjust for the receipt date: the app does that.
-For an unclear line, fill these fields from your best guess, with low confidence. For pantry and nonfood lines, use name as written, matchesKnownItem none, category Other, amount empty, fridgeLifeMin and fridgeLifeMax 0, and confidence high.
+For an unclear line, fill these fields from your best guess, with low confidence. For pantry and nonfood lines, use name as written, category Other, amount empty, fridgeLifeMin and fridgeLifeMax 0, and confidence high.
 
 Also give the store name if it is shown, and the purchase date as YYYY-MM-DD if it is shown. Otherwise leave them empty. If this isn't a grocery receipt or order, or you can't read it, return no lines and say why in problem. Otherwise leave problem empty. Answer by calling the report_receipt tool.`;
 
@@ -281,5 +279,141 @@ export async function readReceipt(source, config) {
   result.date = String(out.date || "");
   result.lines = Array.isArray(out.lines) ? out.lines.map((l) => ({ ...l, guesses: (l.guesses || []).map(String).slice(0, 3) })) : [];
   result.problem = String(out.problem || "");
+  return result;
+}
+
+/* ------------------------- 4. recipe import (one-off) ------------------------- */
+// Used only by scripts/import-mealdb.js --enrich, never by the live app. Claude tidies each imported
+// recipe: clear numbered steps, a realistic total time, difficulty, servings, and allergen and pantry
+// flags. The import keeps every allergen the keyword rules found, whatever Claude says.
+
+export const ENRICH_PROMPT = `You tidy up recipes imported into FridgeFit, a cooking app for busy people. For each recipe you get its name, ingredients (with an index) and the original method text. Return one entry per recipe with the enrich_recipes tool:
+- steps: the method rewritten as clear, numbered-style steps (no numbers in the text), one action or two closely linked actions per step, keeping every quantity, temperature and time from the original. Don't add steps or ingredients that aren't in the original. 3 to 14 steps.
+- totalMinutes: realistic total time from starting prep to eating, including marinating or resting if the method needs it.
+- difficulty: Easy, Medium or Hard for a home cook.
+- servings: how many people it feeds, as a whole number (your best estimate if the original doesn't say).
+- allergens: every allergen in the recipe from this list: Celery, Coconut, Corn, Dairy, Eggs, Fish, Gluten, Mustard, Peanuts, Sesame, Shellfish, Soy, Sulfites, Tree nuts. Be conservative: include an allergen whenever an ingredient usually contains it (for example Worcestershire sauce → Fish, soy sauce → Gluten and Soy, pesto → Tree nuts and Dairy).
+- ingredients: for each ingredient index, a short standard name (for example "chicken thighs", "baby spinach", "double cream"), whether it's a pantry staple most kitchens already have (salt, oil, flour, sugar, dried spices, stock cubes, vinegar, soy sauce), and its allergens from the same list.`;
+
+const ALLERGEN_LIST = ["Celery", "Coconut", "Corn", "Dairy", "Eggs", "Fish", "Gluten", "Mustard", "Peanuts", "Sesame", "Shellfish", "Soy", "Sulfites", "Tree nuts"];
+
+const enrichTool = {
+  name: "enrich_recipes",
+  description: "Return the tidied version of every recipe you were given.",
+  strict: true,
+  input_schema: {
+    type: "object",
+    properties: {
+      recipes: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            id: { type: "string" },
+            steps: { type: "array", items: { type: "string" } },
+            totalMinutes: { type: "integer" },
+            difficulty: { type: "string", enum: ["Easy", "Medium", "Hard"] },
+            servings: { type: "integer" },
+            allergens: { type: "array", items: { type: "string", enum: ALLERGEN_LIST } },
+            ingredients: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  index: { type: "integer" },
+                  standardName: { type: "string" },
+                  pantryStaple: { type: "boolean" },
+                  allergens: { type: "array", items: { type: "string", enum: ALLERGEN_LIST } },
+                },
+                required: ["index", "standardName", "pantryStaple", "allergens"],
+                additionalProperties: false,
+              },
+            },
+          },
+          required: ["id", "steps", "totalMinutes", "difficulty", "servings", "allergens", "ingredients"],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ["recipes"],
+    additionalProperties: false,
+  },
+};
+
+export async function enrichRecipes(recipes, config) {
+  const input = recipes.map((r) => ({
+    id: r.id,
+    name: r.name,
+    ingredients: r.ingredients.map((i, index) => ({ index, name: i.name, amount: i.qty })),
+    method: r.steps.join("\n"),
+  }));
+  const request = {
+    model: config.importModel || "claude-sonnet-5-5",
+    max_tokens: 32000,
+    output_config: { effort: config.importEffort || "low" },
+    system: ENRICH_PROMPT,
+    tools: [enrichTool],
+    tool_choice: { type: "tool", name: "enrich_recipes" },
+    messages: [{ role: "user", content: `Tidy these ${input.length} recipes:\n\n${JSON.stringify(input, null, 1)}` }],
+  };
+  const result = await callWithTool(request, "enrich_recipes", config);
+  const ids = new Set(recipes.map((r) => r.id));
+  result.recipes = (result.toolInput.recipes || []).filter((e) => ids.has(e.id)).map((e) => ({ ...e, model: result.model }));
+  return result;
+}
+
+/* ------------------------- 5. swaps for one ingredient ------------------------- */
+// "Missing" or "Swap" on the recipe screen: up to 4 substitutes for one ingredient. The server
+// removes anything that hits the person's allergies or dislikes after the AI answers, so a
+// slip here can't reach the screen.
+
+export const SWAP_PROMPT = `You suggest ingredient swaps inside FridgeFit, a cooking app that helps people cook with what they already have.
+
+You get one ingredient from a recipe, the rest of the recipe, the food the person has at home, and their allergies and dislikes. Suggest up to 4 practical substitutes, best first, with the swap_options tool:
+- Prefer something they already have at home (set usesHomeItem to its exact name from the list), then common pantry staples (set pantry true), then something easy to buy.
+- Each substitute should work in this recipe. Keep the note to a few words on how to use it, for example "same amount" or "use half, it's stronger".
+- Never suggest anything containing their allergies or dislikes.
+- If the dish works fine without it, include "Leave it out" as an option.
+- No exclamation marks.`;
+
+const swapTool = {
+  name: "swap_options",
+  description: "Return the substitutes for the ingredient, best first.",
+  strict: true,
+  input_schema: {
+    type: "object",
+    properties: {
+      options: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            name: { type: "string" },
+            note: { type: "string" },
+            usesHomeItem: { type: "string", description: "Exact name from the home list, or an empty string." },
+            pantry: { type: "boolean" },
+          },
+          required: ["name", "note", "usesHomeItem", "pantry"],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ["options"],
+    additionalProperties: false,
+  },
+};
+
+export async function suggestSwaps(input, config) {
+  const request = {
+    model: config.swapModel || config.model,
+    max_tokens: 4000,
+    output_config: { effort: config.swapEffort || "low" },
+    system: SWAP_PROMPT,
+    tools: [swapTool],
+    tool_choice: { type: "tool", name: "swap_options" },
+    messages: [{ role: "user", content: `Suggest swaps:\n\n${JSON.stringify(input, null, 1)}` }],
+  };
+  const result = await callWithTool(request, "swap_options", config);
+  result.options = (result.toolInput.options || []).slice(0, 4);
   return result;
 }

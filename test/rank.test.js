@@ -1,0 +1,125 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { matchRecipe, prepareInventory, allowed, shortlist, search, similar, replacement, reasonFor, forApp, byIds, tonightFallback } from "../lib/rank.js";
+
+const ing = (name, canonical, extra = {}) => ({ key: canonical.replace(/\s+/g, "-"), name, qty: "1", canonical, pantry: false, allergens: [], ...extra });
+const pantry = (name, canonical) => ing(name, canonical, { pantry: true });
+
+const CATALOG = [
+  { id: "omelet", name: "Spinach & Feta Omelet", cuisine: "Greek", category: "Breakfast", minutes: 15, difficulty: "Easy", tags: [], allergens: ["Dairy", "Eggs"], dislike_tags: [],
+    ingredients: [ing("Eggs", "eggs", { allergens: ["Eggs"] }), ing("Baby Spinach", "spinach"), ing("Feta", "feta", { allergens: ["Dairy"] }), pantry("Olive Oil", "olive oil")], steps: ["a", "b", "c"] },
+  { id: "chickenRice", name: "Lemon Chicken Rice", cuisine: "Greek", category: "Chicken", minutes: 35, difficulty: "Medium", tags: [], allergens: [], dislike_tags: [],
+    ingredients: [ing("Chicken Thighs", "chicken"), ing("Spinach", "spinach"), ing("Lemon", "lemon"), pantry("Rice", "rice")], steps: ["a", "b", "c", "d", "e", "f"] },
+  { id: "mushroomPasta", name: "Mushroom Pasta", cuisine: "Italian", category: "Pasta", minutes: 25, difficulty: "Easy", tags: [], allergens: ["Gluten", "Dairy"], dislike_tags: ["Mushrooms"],
+    ingredients: [ing("Mushrooms", "mushroom"), ing("Spaghetti", "pasta", { allergens: ["Gluten"] }), ing("Cream", "cream", { allergens: ["Dairy"] })], steps: ["a", "b", "c"] },
+  { id: "satay", name: "Peanut Chicken Satay", cuisine: "Thai", category: "Chicken", minutes: 30, difficulty: "Medium", tags: ["Spicy"], allergens: ["Peanuts"], dislike_tags: [],
+    ingredients: [ing("Chicken Breast", "chicken"), ing("Peanut Butter", "peanut butter", { allergens: ["Peanuts"] }), pantry("Soy Sauce", "soy sauce")], steps: ["a", "b", "c", "d"] },
+  { id: "cake", name: "Chocolate Cake", cuisine: "American", category: "Dessert", minutes: 60, difficulty: "Medium", tags: [], allergens: ["Eggs", "Gluten", "Dairy"], dislike_tags: [],
+    ingredients: [ing("Eggs", "eggs", { allergens: ["Eggs"] }), ing("Butter", "butter", { allergens: ["Dairy"] }), pantry("Flour", "flour")], steps: ["a", "b", "c", "d", "e"] },
+  { id: "stew", name: "Slow Beef Stew", cuisine: "British", category: "Beef", minutes: 180, difficulty: "Hard", tags: ["Plan ahead"], allergens: [], dislike_tags: [],
+    ingredients: [ing("Beef Brisket", "beef"), ing("Carrots", "carrot"), pantry("Onion", "onion")], steps: ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"] },
+  { id: "spinachSoup", name: "Quick Spinach Soup", cuisine: "British", category: "Starter", minutes: 20, difficulty: "Easy", tags: [], allergens: [], dislike_tags: [],
+    ingredients: [ing("Spinach", "spinach"), pantry("Vegetable Stock", "vegetable stock"), pantry("Onion", "onion")], steps: ["a", "b"] },
+];
+
+const INVENTORY = [
+  { id: "item-spinach", name: "Baby spinach", canonical: "spinach", urgency: "urgent" },
+  { id: "item-chicken", name: "Chicken thighs", canonical: "chicken", urgency: "soon" },
+  { id: "item-eggs", name: "Eggs", canonical: "eggs", urgency: "long" },
+  { id: "item-feta", name: "Feta cheese", canonical: "feta", urgency: "week" },
+];
+const ctx = (extra = {}) => ({ inventory: INVENTORY, prefs: { allergies: ["No allergies"], dislikes: [], cuisines: [] }, tasteAnswers: [], minutesTonight: 30, exclude: [], ...extra });
+
+test("matching maps each ingredient to the person's item, and lists what to buy", () => {
+  const m = matchRecipe(CATALOG[1], prepareInventory(INVENTORY));
+  assert.equal(m.ingredients.find((i) => i.canonical === "chicken").invId, "item-chicken");
+  assert.equal(m.ingredients.find((i) => i.canonical === "spinach").invId, "item-spinach");
+  assert.deepEqual(m.toBuy.map((i) => i.canonical), ["lemon"]);        // rice is a pantry staple
+  assert.equal(m.uses.length, 2);
+});
+
+test("raw receipt names without a canonical still match", () => {
+  const m = matchRecipe(CATALOG[0], prepareInventory([{ id: "x", name: "ORG BABY SPINACH 5OZ", urgency: "urgent" }]));
+  assert.equal(m.ingredients.find((i) => i.canonical === "spinach").invId, "x");
+});
+
+test("allergies remove recipes by tag, by ingredient name, and by the recipe's own name", () => {
+  assert.equal(allowed(CATALOG[3], ctx({ prefs: { allergies: ["Peanuts"], dislikes: [] } })), false);
+  assert.equal(allowed(CATALOG[0], ctx({ prefs: { allergies: ["Dairy"], dislikes: [] } })), false);
+  assert.equal(allowed(CATALOG[1], ctx({ prefs: { allergies: ["Dairy"], dislikes: [] } })), true);
+  const sneaky = { ...CATALOG[1], id: "s", name: "Kiwi Chicken", ingredients: CATALOG[1].ingredients };
+  assert.equal(allowed(sneaky, ctx({ prefs: { allergies: ["Kiwi"], dislikes: [] } })), false);   // written-in allergy, in the name
+});
+
+test("dislikes remove recipes", () => {
+  assert.equal(allowed(CATALOG[2], ctx({ prefs: { allergies: [], dislikes: ["Mushrooms"] } })), false);
+  assert.equal(allowed(CATALOG[2], ctx({ prefs: { allergies: [], dislikes: ["No dislikes"] } })), true);
+});
+
+test("tonight's shortlist uses what's going off, fits the time, and skips desserts and plan-ahead dishes", () => {
+  const list = shortlist(CATALOG, ctx(), 10).map((e) => e.recipe.id);
+  assert.ok(list.indexOf("spinachSoup") < list.indexOf("cake") || !list.includes("cake"));
+  assert.ok(list.slice(0, 3).every((id) => !["cake", "stew"].includes(id)), `top 3 was ${list.slice(0, 3)}`);
+  assert.ok(list.slice(0, 3).some((id) => ["omelet", "chickenRice", "spinachSoup"].includes(id)));
+  assert.ok(!list.includes("mushroomPasta"), "uses nothing they have, so it isn't on tonight's list while others are");
+});
+
+test("a dairy allergy never lets a dairy recipe onto the shortlist or the fallback", () => {
+  const c = ctx({ prefs: { allergies: ["Dairy"], dislikes: [] } });
+  const ids = shortlist(CATALOG, c, 10).map((e) => e.recipe.id);
+  for (const bad of ["omelet", "mushroomPasta", "cake"]) assert.ok(!ids.includes(bad), bad);
+  const fb = tonightFallback(CATALOG, c);
+  assert.ok(fb.results.every((r) => !["omelet", "mushroomPasta", "cake"].includes(r.recipeId)));
+});
+
+test("excluded (saved or rejected) recipes don't come back", () => {
+  const ids = shortlist(CATALOG, ctx({ exclude: ["omelet", "chickenRice"] }), 10).map((e) => e.recipe.id);
+  assert.ok(!ids.includes("omelet") && !ids.includes("chickenRice"));
+});
+
+test("an empty fridge still returns the closest options instead of nothing", () => {
+  const fb = tonightFallback(CATALOG, ctx({ inventory: [] }));
+  assert.equal(fb.results.length, 3);
+});
+
+test("search matches words across name, cuisine and ingredients, and respects allergies", () => {
+  assert.deepEqual(search(CATALOG, ctx(), "chicken").results.map((r) => r.recipeId).sort(), ["chickenRice", "satay"]);
+  assert.deepEqual(search(CATALOG, ctx({ prefs: { allergies: ["Peanuts"], dislikes: [] } }), "chicken").results.map((r) => r.recipeId), ["chickenRice"]);
+  assert.deepEqual(search(CATALOG, ctx(), "", "Spicy").results.map((r) => r.recipeId), ["satay"]);
+  assert.ok(search(CATALOG, ctx(), "", "Mediterranean").results.some((r) => r.recipeId === "mushroomPasta"));   // Italian counts
+});
+
+test("replacement fixes the reason given, or says honestly it couldn't", () => {
+  const quicker = replacement(CATALOG, ctx(), "chickenRice", "Too long");
+  assert.ok(CATALOG.find((r) => r.id === quicker.results[0].recipeId).minutes < 35);
+  assert.match(quicker.results[0].reason, /^Quicker: \d+ minutes/);
+  const noSpinach = replacement(CATALOG, ctx(), "omelet", "Don't like an ingredient", "spinach");
+  const pickedRecipe = CATALOG.find((r) => r.id === noSpinach.results[0].recipeId);
+  assert.ok(!pickedRecipe.ingredients.some((i) => i.canonical === "spinach"), `picked ${pickedRecipe.id}`);
+  const different = replacement(CATALOG, ctx(), "omelet", "Not in the mood");
+  const d = CATALOG.find((r) => r.id === different.results[0].recipeId);
+  assert.ok(d.cuisine !== "Greek" || d.category !== "Breakfast");
+});
+
+test("similar recipes share cuisine, category or ingredients", () => {
+  const ids = similar(CATALOG, ctx(), "chickenRice").results.map((r) => r.recipeId);
+  assert.ok(ids.includes("satay") || ids.includes("omelet"));
+  assert.ok(!ids.includes("chickenRice"));
+});
+
+test("reasons name the food going off and what to buy", () => {
+  const m = matchRecipe(CATALOG[1], prepareInventory(INVENTORY));
+  assert.equal(reasonFor(m), "Uses the baby spinach and chicken thighs first (going off soonest); you'd need lemon");
+  const m2 = matchRecipe(CATALOG[6], prepareInventory(INVENTORY));
+  assert.equal(reasonFor(m2), "Uses the baby spinach first (going off soonest), nothing to buy");
+});
+
+test("recipes go to the app in the shape app.js uses, with this person's item ids", () => {
+  const r = byIds(CATALOG, ctx(), ["chickenRice"]).recipes.chickenRice;
+  assert.equal(r.stepCount, 6);
+  assert.equal(r.ingredients.find((i) => i.key === "chicken").invId, "item-chicken");
+  assert.equal(r.emoji, "🍗");
+  assert.ok(Array.isArray(r.steps) && r.reason);
+  const app = forApp(CATALOG[0], matchRecipe(CATALOG[0], []), "x");
+  assert.equal(app.ingredients.every((i) => i.invId === null), true);
+});

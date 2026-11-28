@@ -2,15 +2,23 @@
   "name": "fridgefit",
   "version": "1.0.0",
   "private": true,
-  "description": "FridgeFit prototype: recipes from what you already have, starting with what's about to go bad. One AI step (tonight's recipes) runs on a real Claude model.",
+  "description": "FridgeFit: recipes from what you already have, starting with what is about to go bad.",
   "type": "module",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "migrate": "node scripts/migrate.js",
+    "test": "node --test \"test/**/*.test.js\"",
+    "import-recipes": "node scripts/import-mealdb.js",
+    "build-shelf-life": "node scripts/build-foodkeeper.js",
+    "check-setup": "node scripts/check-setup.js"
   },
   "engines": {
     "node": ">=20"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.9.0"
+  },
+  "devDependencies": {
+    "pg": "^8.23.1"
   }
 }

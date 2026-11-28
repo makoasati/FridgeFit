@@ -9,13 +9,32 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
-import { pickTonightRecipes, detectPhotoItems, readReceipt } from "./ai.js";
+import { pickTonightRecipes, detectPhotoItems, readReceipt, suggestSwaps } from "./ai.js";
+import { createStore, supabaseConfigured } from "./lib/store.js";
+import {
+  authConfigured, pkcePair, googleAuthorizeUrl, sendEmailSignIn, verifyEmailCode, exchangeCode,
+  deleteAuthUser, explainAuthError, localUserId,
+} from "./lib/auth.js";
+import {
+  loadMe, saveProfile, syncInventory, syncMarks, logEvent, chargeAI, deleteUserData, addMeal, updateMeal, history,
+  gmailAccess, requestGmail, listGmailRequests, decideGmail,
+  listSenders, addSender, removeSender, senderMap, verifySender, seenMessageIds, markSeen, getSetting, setSetting,
+} from "./lib/user-data.js";
+import * as rank from "./lib/rank.js";
+import {
+  gmailMessageText, gmailHeader, fromIsAuthentic, ownerOf, senderCodeIn, gmailForwardingConfirmation, addressesIn, newSenderCode,
+  outlookAuthorizeUrl, OUTLOOK_TOKEN_URL, OUTLOOK_SCOPES, pickOutlookReceipts, outlookMessageText,
+} from "./lib/mail.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const envFile = path.join(here, ".env");
 if (fs.existsSync(envFile)) process.loadEnvFile(envFile);
 
 const ON_VERCEL = !!process.env.VERCEL;
+// On a laptop without Supabase, there's one implicit person and data goes to data/local-db.json.
+// Hosted, Supabase is required: without it there's nowhere to keep anyone's data.
+const LOCAL_MODE = !ON_VERCEL && !authConfigured();
+const store = ON_VERCEL && !supabaseConfigured() ? null : createStore({ file: path.join(here, "data", "local-db.json") });
 const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC_DIR = path.join(here, "public");
 const LOG_DIR = path.join(here, "logs");
@@ -30,26 +49,44 @@ function readConfig() {
 
 const hasKey = () => (process.env.ANTHROPIC_API_KEY || "").trim().length > 0;
 
-/* ------------------------------ passcode ------------------------------ */
-// If APP_PASSCODE is set (do this on the hosted version), the AI only runs for requests that send it.
-// Without it, anyone with the link could spend your API credits.
+/* ------------------------------ accounts ------------------------------ */
+// The real AI needs a signed-in person, and each person gets a daily number of AI requests
+// (aiDailyLimit in config.json), so nobody with the link can run up the bill.
 
-function unlocked(req) {
-  const code = (process.env.APP_PASSCODE || "").trim();
-  if (!code) return true;
-  const sent = String(req.headers["x-fridgefit-passcode"] || "");
-  const a = crypto.createHash("sha256").update(sent).digest();
-  const b = crypto.createHash("sha256").update(code).digest();
-  return crypto.timingSafeEqual(a, b);
+const SESSION_COOKIE = "ff_session";
+const PKCE_COOKIE = "ff_pkce";
+const SESSION_DAYS = 30;
+const LOCAL_USER = { id: localUserId("laptop@fridgefit.local"), email: "you (on this laptop)", local: true };
+
+function currentUser(req) {
+  const raw = cookies(req)[SESSION_COOKIE];
+  const s = raw ? unseal(raw) : null;
+  if (s && s.id && s.exp > Date.now()) return { id: s.id, email: s.email };
+  if (LOCAL_MODE) return LOCAL_USER;
+  return null;
 }
+
+function startSession(req, res, user) {
+  addCookie(req, res, SESSION_COOKIE, seal({ id: user.id, email: user.email, exp: Date.now() + SESSION_DAYS * 864e5 }), SESSION_DAYS * 86400);
+}
+
+const dailyLimit = () => Number(readConfig().aiDailyLimit) || 40;
 
 function status(req) {
   const config = readConfig();
-  if (config.useSimulatedAI) return { mode: "simulated", reason: "useSimulatedAI is true in config.json", model: null };
-  if (!hasKey()) return { mode: "simulated", reason: "No API key set", model: null };
-  if (!unlocked(req)) return { mode: "simulated", reason: "Passcode needed for the real AI", model: null, locked: true };
-  return { mode: "real", model: config.model, provider: config.provider };
+  const user = currentUser(req);
+  const base = {
+    signedIn: !!user,
+    user: user ? { email: user.email, local: !!user.local, admin: isAdmin(user) } : null,
+    accounts: LOCAL_MODE ? "local" : store && authConfigured() ? "ready" : "not-set-up",
+    devLogin: devLoginAllowed(),
+  };
+  if (config.useSimulatedAI) return { ...base, mode: "simulated", reason: "useSimulatedAI is true in config.json", model: null };
+  if (!hasKey()) return { ...base, mode: "simulated", reason: "No API key set", model: null };
+  return { ...base, mode: "real", model: config.model, provider: config.provider };
 }
+
+const devLoginAllowed = () => !ON_VERCEL && process.env.DEV_LOGIN === "1";
 
 /* ------------------------------ logging ------------------------------ */
 
@@ -123,31 +160,188 @@ function explainError(error) {
   return error.message || String(error);
 }
 
+// Full prompts and answers are logged on a laptop, where they help you see what the AI did.
+// Hosted, they'd be other people's groceries and emails in the Vercel logs, so only metadata is kept.
+const detail = (x) => (ON_VERCEL ? undefined : x);
+
+/* ------------------------------ recipe catalog ------------------------------ */
+// The whole catalog is loaded once per server instance and kept for 10 minutes. Ranking runs over it
+// in memory (a few milliseconds), which is simpler and faster than asking the database each time.
+
+let catalogCache = { at: 0, recipes: null, loading: null };
+
+async function loadCatalog() {
+  if (catalogCache.recipes && Date.now() - catalogCache.at < 600_000) return catalogCache.recipes;
+  if (catalogCache.loading) return catalogCache.loading;
+  catalogCache.loading = (async () => {
+    const all = [];
+    for (let offset = 0; ; offset += 1000) {
+      const page = await store.select("recipes", {}, { order: "id", limit: 1000, offset });
+      all.push(...page);
+      if (page.length < 1000) break;
+    }
+    catalogCache = { at: Date.now(), recipes: all, loading: null };
+    return all;
+  })();
+  try { return await catalogCache.loading; } finally { catalogCache.loading = null; }
+}
+
+// The context the app sends with every recipe request (see lib/rank.js)
+function rankContext(body) {
+  const list = (v) => (Array.isArray(v) ? v : []);
+  return {
+    inventory: list(body.inventory).slice(0, 300),
+    prefs: body.prefs && typeof body.prefs === "object" ? body.prefs : {},
+    tasteAnswers: list(body.tasteAnswers).slice(0, 50),
+    minutesTonight: Number(body.minutesTonight) || 0,
+    exclude: list(body.exclude).map(String).slice(0, 2000),
+    liked: body.liked && typeof body.liked === "object" ? body.liked : {},
+    disliked: body.disliked && typeof body.disliked === "object" ? body.disliked : {},
+  };
+}
+
+async function recipeRoute(req, res, job) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  try {
+    const body = await readBody(req);
+    const catalog = await loadCatalog();
+    if (!catalog.length) return sendJson(res, 503, { error: "The recipe catalog hasn't been imported yet (npm run import-recipes)." });
+    sendJson(res, 200, job(catalog, rankContext(body), body));
+  } catch (error) {
+    writeLog({ type: "recipe_error", path: req.url, error: error.message });
+    sendJson(res, 500, { error: "Couldn't load recipes. Try again in a moment." });
+  }
+}
+
 /* ------------------------- AI step: tonight's recipes ------------------------- */
+// Code shortlists ~25 recipes from the catalog; the AI picks 3 of those and writes the reasons.
+// Its picks are checked again in code: only shortlisted, allowed, different recipes survive,
+// and any gap is filled from the shortlist in order.
 
 async function handleTonight(req, res) {
   const config = readConfig();
-  const input = await readBody(req);
+  const body = await readBody(req);
+  const ctx = rankContext(body);
   const started = Date.now();
+  let catalog;
+  try {
+    catalog = await loadCatalog();
+  } catch (error) {
+    return sendJson(res, 500, { error: "Couldn't load recipes. Try again in a moment." });
+  }
+  const list = rank.shortlist(catalog, ctx, 25);
+  if (list.length < 3) return sendJson(res, 200, { ...rank.tonightFallback(catalog, ctx), model: null, note: "Not enough recipes to choose from." });
+  const input = {
+    tonight: body.tonight || { minutesAvailable: ctx.minutesTonight },
+    preferences: body.preferences || ctx.prefs,
+    tasteAnswers: ctx.tasteAnswers,
+    perishables: Array.isArray(body.perishables) ? body.perishables.slice(0, 100) : [],
+    recentRatings: Array.isArray(body.recentRatings) ? body.recentRatings.slice(0, 10) : [],
+    catalog: rank.forAI(list),
+  };
   try {
     const result = await pickTonightRecipes(input, config);
+    const byId = new Map(list.map((e) => [e.recipe.id, e]));
+    const chosen = [];
+    const dropped = [];
+    for (const p of result.picks) {
+      const e = byId.get(p.recipeId);
+      if (e && !chosen.some((c) => c.recipe.id === p.recipeId)) chosen.push({ ...e, reason: String(p.reason || "").trim().slice(0, 160) || rank.reasonFor(e.match) });
+      else dropped.push(p.recipeId);
+    }
+    for (const e of list) { if (chosen.length >= 3) break; if (!chosen.some((c) => c.recipe.id === e.recipe.id)) chosen.push(e); }
     writeLog({
       type: "ai_request", step: "tonight_recipes", provider: config.provider, model: result.model,
-      latencyMs: Date.now() - started,
-      request: result.request,
-      output: { picks: result.picks, stopReason: result.stopReason, content: result.content },
-      confidence: "none returned (the model gives picks and reasons, not probabilities)",
+      latencyMs: Date.now() - started, shortlisted: list.length, dropped,
+      request: detail(result.request),
+      output: detail({ picks: result.picks, stopReason: result.stopReason }),
       usage: result.usage,
     });
-    sendJson(res, 200, { picks: result.picks, model: result.model });
+    const picks = chosen.slice(0, 3);
+    sendJson(res, 200, {
+      results: picks.map((e) => ({ recipeId: e.recipe.id, reason: e.reason || rank.reasonFor(e.match) })),
+      recipes: Object.fromEntries(picks.map((e) => [e.recipe.id, rank.forApp(e.recipe, e.match, e.reason || rank.reasonFor(e.match))])),
+      model: result.model,
+      guardrailRemoved: dropped,
+    });
   } catch (error) {
     const message = explainError(error);
     writeLog({
       type: "ai_error", step: "tonight_recipes", provider: config.provider, model: config.model,
-      latencyMs: Date.now() - started, error: message, input,
-      output: error.result ? { stopReason: error.result.stopReason, content: error.result.content } : null,
+      latencyMs: Date.now() - started, error: message,
+      output: detail(error.result ? { stopReason: error.result.stopReason, content: error.result.content } : null),
     });
     console.error(`AI error: ${message}`);
+    // The shortlist is real, ranked recipes: show its top 3 with code-written reasons instead of failing
+    sendJson(res, 200, { ...rank.tonightFallback(catalog, ctx), model: null, aiError: message });
+  }
+}
+
+/* ------------------------- AI step: swaps for one ingredient ------------------------- */
+// Allergies and dislikes are checked in code after the AI answers: anything that hits one is moved
+// to `hidden` (the app says why it isn't offered) and never offered as a swap.
+
+async function handleSwaps(req, res) {
+  const config = readConfig();
+  const body = await readBody(req);
+  const F = globalThis.FFFood;
+  const prefs = body.prefs && typeof body.prefs === "object" ? body.prefs : {};
+  const allergies = (Array.isArray(prefs.allergies) ? prefs.allergies : []).filter((a) => a !== "No allergies");
+  const dislikes = (Array.isArray(prefs.dislikes) ? prefs.dislikes : []).filter((d) => d !== "No dislikes");
+  const home = (Array.isArray(body.inventory) ? body.inventory : []).slice(0, 100).filter((i) => i && i.name);
+  const ingredient = body.ingredient && typeof body.ingredient === "object" ? body.ingredient : {};
+  const started = Date.now();
+  try {
+    const result = await suggestSwaps({
+      ingredient: { name: String(ingredient.name || "").slice(0, 100), amount: String(ingredient.qty || "").slice(0, 60) },
+      recipe: { name: String(body.recipeName || "").slice(0, 200), otherIngredients: (Array.isArray(body.otherIngredients) ? body.otherIngredients : []).slice(0, 30).map((s) => String(s).slice(0, 80)) },
+      atHome: home.map((i) => i.name),
+      allergies, dislikes,
+    }, config);
+    const allowed = [];
+    const hidden = [];
+    for (const o of result.options) {
+      const name = String(o.name || "").trim().slice(0, 80);
+      if (!name) continue;
+      const leaveOut = /^leave (it )?out$/i.test(name);
+      const homeItem = o.usesHomeItem ? home.find((i) => i.name.toLowerCase() === String(o.usesHomeItem).toLowerCase()) || home.find((i) => F.sameFood(i.name, name)) : null;
+      const allergens = F.allergensFor(name);
+      const option = { name: leaveOut ? "Leave it out" : name, note: String(o.note || "").slice(0, 80), invId: homeItem ? homeItem.id : null, pantry: !!o.pantry && !homeItem, allergens };
+      const blockedBy = allergies.filter((a) => F.allergyHits(a, [{ name, allergens }])).concat(dislikes.filter((d) => F.dislikesFor(name).includes(d)));
+      if (!leaveOut && blockedBy.length) hidden.push({ ...option, allergens: blockedBy });
+      else allowed.push(option);
+    }
+    if (!allowed.some((o) => o.name === "Leave it out")) allowed.push({ name: "Leave it out", note: "Skip it", invId: null, pantry: false, allergens: [] });
+    writeLog({ type: "ai_request", step: "swaps", provider: config.provider, model: result.model, latencyMs: Date.now() - started,
+      hiddenForAllergies: hidden.length, request: detail(result.request), output: detail(result.options), usage: result.usage });
+    sendJson(res, 200, { options: allowed, hidden, model: result.model });
+  } catch (error) {
+    const message = explainError(error);
+    writeLog({ type: "ai_error", step: "swaps", model: config.model, latencyMs: Date.now() - started, error: message });
+    sendJson(res, 502, { error: message });
+  }
+}
+
+/* ------------------------- AI step: pasted receipt email ------------------------- */
+// For everyone, no Gmail needed: the person pastes an order confirmation or e-receipt. The text is read
+// once and not stored; hosted, it isn't logged either.
+
+async function handleReceiptText(req, res) {
+  const config = readConfig();
+  const body = await readBody(req, 300_000);
+  const text = String(body.text || "").replace(/\s+\n/g, "\n").trim().slice(0, 15000);
+  if (text.length < 20) return sendJson(res, 400, { error: "Paste the whole email first. It looks too short to be a receipt." });
+  const started = Date.now();
+  try {
+    const result = await readReceipt({ text, today: body.today, from: "(pasted by the user)", date: "(not given)", subject: "(pasted by the user)" }, config);
+    writeLog({ type: "ai_request", step: "pasted_receipt", provider: config.provider, model: result.model, latencyMs: Date.now() - started,
+      chars: text.length, lines: result.lines.length, request: detail(result.request),
+      output: detail({ store: result.store, date: result.date, lines: result.lines, problem: result.problem }), usage: result.usage });
+    sendJson(res, 200, { store: result.store, date: result.date, lines: result.lines, problem: result.problem, model: result.model });
+  } catch (error) {
+    const message = explainError(error);
+    writeLog({ type: "ai_error", step: "pasted_receipt", model: config.photoModel || config.model, latencyMs: Date.now() - started, error: message });
     sendJson(res, 502, { error: message });
   }
 }
@@ -180,8 +374,8 @@ async function handleImageStep(req, res, { step, prefix, run, toResponse }) {
     writeLog({
       type: "ai_request", step, provider: config.provider, model: result.model,
       latencyMs: Date.now() - started, imageFile,
-      request: withoutImageData(result.request),
-      output: { ...payload, stopReason: result.stopReason, content: result.content },
+      request: detail(withoutImageData(result.request)),
+      output: detail({ ...payload, stopReason: result.stopReason, content: result.content }),
       confidence: "per item: high, medium or low (the model's own rating of what the item is, not a probability)",
       usage: result.usage,
     });
@@ -191,7 +385,7 @@ async function handleImageStep(req, res, { step, prefix, run, toResponse }) {
     writeLog({
       type: "ai_error", step, provider: config.provider, model: config.photoModel || config.model,
       latencyMs: Date.now() - started, imageFile, error: message,
-      output: error.result ? { stopReason: error.result.stopReason, content: error.result.content } : null,
+      output: detail(error.result ? { stopReason: error.result.stopReason, content: error.result.content } : null),
     });
     console.error(`AI error: ${message}`);
     sendJson(res, 502, { error: message });
@@ -225,7 +419,13 @@ const DEFAULT_GMAIL_QUERY = 'newer_than:21d (receipt OR order OR "order confirma
 
 const gmailConfigured = () => !!(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
 const redirectUri = (req) => `${siteOrigin(req)}/auth/google/callback`;
-const cookieKey = () => crypto.createHash("sha256").update(process.env.SESSION_SECRET || process.env.GOOGLE_CLIENT_SECRET || "fridgefit").digest();
+// Seals the session and Gmail cookies. Hosted, a real SESSION_SECRET is required: with a guessable
+// key anyone could forge a session cookie. On a laptop a fixed fallback is fine.
+const cookieKey = () => {
+  const secret = (process.env.SESSION_SECRET || "").trim();
+  if (ON_VERCEL && secret.length < 32) throw new Error("SESSION_SECRET must be set (32+ characters) in the Vercel environment variables.");
+  return crypto.createHash("sha256").update(secret || "fridgefit-laptop-only").digest();
+};
 
 function seal(obj) {
   const iv = crypto.randomBytes(12);
@@ -278,42 +478,34 @@ async function gmailGet(req, res, session, apiPath) {
   return data;
 }
 
-function htmlToText(html) {
-  return html
-    .replace(/<(style|script|head)[\s\S]*?<\/\1>/gi, " ")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|tr|li|h\d|table)>/gi, "\n")
-    .replace(/<\/t[dh]>/gi, "  ")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&#39;|&rsquo;|&lsquo;/g, "'").replace(/&quot;|&ldquo;|&rdquo;/g, '"').replace(/&#\d+;/g, " ")
-    .replace(/[ \t]+/g, " ")
-    .replace(/\n\s*\n+/g, "\n")
-    .trim();
+const messageText = gmailMessageText;   // lib/mail.js
+
+// Gmail is an invite-only beta until Google verifies the app. People request access in the app; the
+// admin adds their Gmail in Google Cloud (Google has no API for that) and approves them on the admin page.
+// GMAIL_BETA_EMAILS (comma-separated sign-in emails) still works as a manual override. On a laptop, it's always on.
+const emailList = (v) => String(v || "").toLowerCase().split(/[\s,;]+/).filter(Boolean);
+const isAdmin = (user) => !!user && !user.local && emailList(process.env.ADMIN_EMAILS).includes(String(user.email).toLowerCase());
+
+async function gmailAllowed(req) {
+  if (LOCAL_MODE) return true;
+  const user = currentUser(req);
+  if (!user) return false;
+  if (emailList(process.env.GMAIL_BETA_EMAILS).includes(String(user.email).toLowerCase())) return true;
+  if (!store) return false;
+  const access = await gmailAccess(store, user).catch(() => null);
+  return !!access && access.status === "approved";
 }
 
-function messageText(message) {
-  const parts = [];
-  const walk = (part) => {
-    if (part.body?.data) parts.push(part);
-    (part.parts || []).forEach(walk);
-  };
-  walk(message.payload);
-  const decode = (data) => Buffer.from(data.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
-  const plain = parts.find((p) => p.mimeType === "text/plain");
-  const html = parts.find((p) => p.mimeType === "text/html");
-  // Many store emails have a thin plain-text part; prefer the HTML when it carries more.
-  const plainText = plain ? decode(plain.body.data) : "";
-  const htmlText = html ? htmlToText(decode(html.body.data)) : "";
-  return (htmlText.length > plainText.length * 1.5 ? htmlText : plainText || htmlText || message.snippet || "").slice(0, 12000);
-}
-
-function gmailStatus(req) {
+async function gmailStatus(req) {
   const token = readToken(req);
-  return { configured: gmailConfigured(), connected: !!token, email: token?.email || "" };
+  const user = currentUser(req);
+  const request = user && store && !LOCAL_MODE ? await gmailAccess(store, user).catch(() => null) : null;
+  return { configured: gmailConfigured(), allowed: await gmailAllowed(req), request, connected: !!token, email: token?.email || "" };
 }
 
-function startGmailAuth(req, res) {
+async function startGmailAuth(req, res) {
   if (!gmailConfigured()) return sendHtml(res, 400, "<p>Gmail isn't set up yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (see the README), then restart the app.</p>");
+  if (!(await gmailAllowed(req))) return sendHtml(res, 403, "<p>Gmail is in an invite-only beta for now. You can still snap a receipt or paste a receipt email.</p>");
   const state = crypto.randomBytes(16).toString("hex");
   addCookie(req, res, STATE_COOKIE, state, 600);
   const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
@@ -341,6 +533,8 @@ async function finishGmailAuth(req, res) {
   addCookie(req, res, STATE_COOKIE, "", 0);
   if (params.get("error")) return sendHtml(res, 400, authPage("Gmail not connected", `Google said: ${params.get("error")}. You can close this window.`, false));
   if (!expected || params.get("state") !== expected) return sendHtml(res, 400, authPage("Gmail not connected", "This sign-in link expired. Close this window and try again.", false));
+  // The admin connecting FridgeFit's own receipts inbox comes back through the same address
+  if (expected.startsWith("inbox:")) return await finishInboxAuth(req, res, params);
   try {
     const data = await googleToken({ grant_type: "authorization_code", code: params.get("code"), redirect_uri: redirectUri(req) });
     const session = { token: { access_token: data.access_token, refresh_token: data.refresh_token, expires_at: Date.now() + data.expires_in * 1000 } };
@@ -354,6 +548,272 @@ async function finishGmailAuth(req, res) {
   }
 }
 
+/* ------------------------------ reading receipt emails with the AI ------------------------------ */
+// Shared by the forwarding inbox and Outlook: each email's text goes to readReceipt, in parallel so a scan
+// stays fast (and inside Vercel's time limit). Hosted, only metadata is logged.
+async function readReceiptEmails(emails, config, today, step) {
+  return Promise.all(emails.map(async (e) => {
+    const started = Date.now();
+    const meta = { id: e.id, subject: e.subject, from: e.from, date: e.date };
+    try {
+      const result = await readReceipt({ text: e.text, today, ...meta }, config);
+      writeLog({ type: "ai_request", step, provider: config.provider, model: result.model, latencyMs: Date.now() - started,
+        email: detail(meta), request: detail(result.request), output: detail({ store: result.store, lines: result.lines, problem: result.problem }), usage: result.usage });
+      return { ...meta, store: result.store, purchaseDate: result.date, lines: result.lines, problem: result.problem };
+    } catch (error) {
+      const message = explainError(error);
+      writeLog({ type: "ai_error", step, model: config.model, latencyMs: Date.now() - started, error: message });
+      return { ...meta, lines: [], error: message };
+    }
+  }));
+}
+
+/* ------------------------------ forwarding inbox ------------------------------ */
+// FridgeFit's own Gmail address (FORWARD_INBOX_ADDRESS) receives receipts people forward. Only that one
+// mailbox is ever connected, by the admin, so Google's 100-tester limit doesn't apply to the people
+// forwarding. Its sign-in is sealed with SESSION_SECRET and kept in app_settings.
+// In Google's "Testing" mode the inbox's sign-in lasts 7 days; the admin page says when to reconnect.
+
+const INBOX_KEY = "forward_inbox_token";
+const inboxAddress = () => String(process.env.FORWARD_INBOX_ADDRESS || "").trim().toLowerCase();
+const forwardConfigured = () => !!(inboxAddress() && gmailConfigured() && store);
+
+async function startInboxAuth(req, res) {
+  if (!isAdmin(currentUser(req))) return sendHtml(res, 404, "Not found");
+  if (!forwardConfigured()) return sendHtml(res, 400, "<p>Set FORWARD_INBOX_ADDRESS and the Google client keys first (see the README).</p>");
+  const state = `inbox:${crypto.randomBytes(16).toString("hex")}`;
+  addCookie(req, res, STATE_COOKIE, state, 600);
+  const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+  url.search = new URLSearchParams({ client_id: process.env.GOOGLE_CLIENT_ID, redirect_uri: redirectUri(req), response_type: "code",
+    scope: GMAIL_SCOPE, access_type: "offline", prompt: "consent", login_hint: inboxAddress(), state }).toString();
+  redirect(res, url.toString());
+}
+
+async function finishInboxAuth(req, res, params) {
+  if (!isAdmin(currentUser(req))) return sendHtml(res, 403, authPage("Inbox not connected", "Only an admin can connect the receipts inbox.", false));
+  try {
+    const data = await googleToken({ grant_type: "authorization_code", code: params.get("code"), redirect_uri: redirectUri(req) });
+    const profile = await (await fetch(`${GMAIL_API}/profile`, { headers: { Authorization: `Bearer ${data.access_token}` } })).json();
+    if (String(profile.emailAddress || "").toLowerCase() !== inboxAddress()) {
+      return sendHtml(res, 400, authPage("Wrong account", `You signed in as ${escapeText(profile.emailAddress || "?")}. Sign in as ${escapeText(inboxAddress())}, the receipts inbox.`, false));
+    }
+    await setSetting(store, INBOX_KEY, seal({ access_token: data.access_token, refresh_token: data.refresh_token, expires_at: Date.now() + data.expires_in * 1000, connected_at: Date.now() }));
+    writeLog({ type: "forward", event: "inbox_connected" });
+    sendHtml(res, 200, authPage("Receipts inbox connected", "You can close this window.", true));
+  } catch (error) {
+    sendHtml(res, 500, authPage("Inbox not connected", escapeText(error.message), false));
+  }
+}
+
+const escapeText = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+async function inboxToken() {
+  const raw = await getSetting(store, INBOX_KEY);
+  const token = raw ? unseal(raw) : null;
+  if (!token) throw Object.assign(new Error("The receipts inbox isn't connected yet."), { inbox: "not-connected" });
+  if (token.access_token && token.expires_at > Date.now() + 60_000) return token.access_token;
+  try {
+    const data = await googleToken({ grant_type: "refresh_token", refresh_token: token.refresh_token });
+    await setSetting(store, INBOX_KEY, seal({ ...token, access_token: data.access_token, expires_at: Date.now() + data.expires_in * 1000 }));
+    return data.access_token;
+  } catch {
+    throw Object.assign(new Error("The receipts inbox needs reconnecting."), { inbox: "expired" });
+  }
+}
+
+async function inboxGet(apiPath, token) {
+  const response = await fetch(`${GMAIL_API}${apiPath}`, { headers: { Authorization: `Bearer ${token}` } });
+  const data = await response.json();
+  if (!response.ok) throw new Error(`Inbox error ${response.status}: ${data.error?.message || "unknown"}`);
+  return data;
+}
+
+const META_HEADERS = ["From", "Subject", "Date", "X-Forwarded-For", "Resent-From", "X-Original-From", "Sender", "Authentication-Results"]
+  .map((h) => `metadataHeaders=${encodeURIComponent(h)}`).join("&");
+
+// Recent inbox emails nobody has been given yet, with just their headers
+async function unseenInboxMessages(token) {
+  const list = await inboxGet(`/messages?q=${encodeURIComponent("newer_than:30d")}&maxResults=60`, token);
+  const seen = await seenMessageIds(store);
+  const ids = (list.messages || []).map((m) => m.id).filter((id) => !seen.has(id));
+  return Promise.all(ids.map((id) => inboxGet(`/messages/${id}?format=metadata&${META_HEADERS}`, token)));
+}
+
+// Confirms added addresses: an email from that address, really sent by it (Gmail's DMARC check passes),
+// with the code from the app in the subject.
+async function confirmSenders(messages, senders) {
+  const confirmed = [];
+  for (const m of messages) {
+    const code = senderCodeIn(m);
+    if (!code) continue;
+    const from = addressesIn(gmailHeader(m, "From"))[0];
+    const s = from && senders.get(from);
+    if (s && !s.verified && s.code === code && fromIsAuthentic(m)) {
+      await verifySender(store, from);
+      s.verified = true;
+      await markSeen(store, s.userId, [m.id]);
+      confirmed.push(from);
+    }
+  }
+  return confirmed;
+}
+
+async function forwardStatus(req, res) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  if (!forwardConfigured()) return sendJson(res, 200, { available: false });
+  const raw = await getSetting(store, INBOX_KEY).catch(() => null);
+  const token = raw ? unseal(raw) : null;
+  sendJson(res, 200, {
+    available: !!token,
+    address: inboxAddress(),
+    senders: await listSenders(store, user),
+    ...(isAdmin(user) ? { admin: { connected: !!token, connectedAt: token?.connected_at || null } } : {}),
+  });
+}
+
+async function handleForwardScan(req, res) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const config = readConfig();
+  const body = await readBody(req).catch(() => ({}));
+  try {
+    const token = await inboxToken();
+    const messages = await unseenInboxMessages(token);
+    const senders = await senderMap(store);
+    const confirmed = await confirmSenders(messages, senders);
+    const mine = messages.filter((m) => ownerOf(m, senders, inboxAddress()) === user.id && !senderCodeIn(m) && !gmailForwardingConfirmation(m))
+      .sort((a, b) => Number(b.internalDate) - Number(a.internalDate))
+      .slice(0, config.gmailMaxEmails || 5);
+    const full = await Promise.all(mine.map((m) => inboxGet(`/messages/${m.id}?format=full`, token)));
+    const emails = await readReceiptEmails(full.map((m) => ({ id: m.id, subject: gmailHeader(m, "Subject"), from: gmailHeader(m, "From"), date: gmailHeader(m, "Date"), text: messageText(m) })),
+      config, body.today, "forwarded_receipt");
+    await markSeen(store, user.id, mine.map((m) => m.id));
+    writeLog({ type: "forward", event: "scan", unseen: messages.length, mine: mine.length, confirmedSenders: confirmed.length });
+    sendJson(res, 200, { emails, confirmed: confirmed.filter((a) => senders.get(a)?.userId === user.id) });
+  } catch (error) {
+    writeLog({ type: "forward", event: "error", error: error.message });
+    sendJson(res, error.inbox ? 503 : 502, { error: error.inbox ? "Forwarded receipts can't be read right now. Try again later, or paste the email instead." : error.message, inbox: error.inbox || null });
+  }
+}
+
+// When someone sets up automatic forwarding in Gmail, Gmail emails the inbox a confirmation code.
+// This finds it for them, but only for an address they've proven is theirs.
+async function forwardGmailCode(req, res) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  try {
+    const mine = new Set((await listSenders(store, user)).filter((s) => s.verified).map((s) => s.email));
+    const token = await inboxToken();
+    const list = await inboxGet(`/messages?q=${encodeURIComponent("from:forwarding-noreply@google.com newer_than:2d")}&maxResults=20`, token);
+    for (const { id } of list.messages || []) {
+      const m = await inboxGet(`/messages/${id}?format=metadata&${META_HEADERS}`, token);
+      const c = gmailForwardingConfirmation(m);
+      if (c && mine.has(c.forAddress)) return sendJson(res, 200, { code: c.code, forAddress: c.forAddress });
+    }
+    sendJson(res, 404, { error: "No confirmation code yet. In Gmail, add the forwarding address first, then try again in a minute." });
+  } catch (error) {
+    sendJson(res, 502, { error: error.inbox ? "The receipts inbox can't be read right now. Try again later." : error.message });
+  }
+}
+
+/* ------------------------------ Outlook connect ------------------------------ */
+// Read-only (Mail.Read) through Microsoft's sign-in. Microsoft doesn't cap testers the way Google does, so
+// it's open to everyone. Personal Outlook/Hotmail accounts work; some work or school accounts may be blocked
+// by their IT. The sign-in is kept in an encrypted, HTTP-only cookie, like Gmail's.
+
+const OUTLOOK_COOKIE = "ff_outlook";
+const OUTLOOK_STATE = "ff_outlook_state";
+const outlookConfigured = () => !!(process.env.MS_CLIENT_ID && process.env.MS_CLIENT_SECRET);
+const outlookRedirect = (req) => `${siteOrigin(req)}/auth/outlook/callback`;
+const readOutlook = (req) => (cookies(req)[OUTLOOK_COOKIE] ? unseal(cookies(req)[OUTLOOK_COOKIE]) : null);
+const saveOutlook = (req, res, token) => addCookie(req, res, OUTLOOK_COOKIE, seal(token), 60 * 60 * 24 * 90);
+
+async function msToken(req, params) {
+  const response = await fetch(OUTLOOK_TOKEN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: process.env.MS_CLIENT_ID, client_secret: process.env.MS_CLIENT_SECRET, redirect_uri: outlookRedirect(req), scope: OUTLOOK_SCOPES, ...params }),
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(`Microsoft sign-in failed: ${data.error_description?.split("\r\n")[0] || data.error || response.status}`);
+  return data;
+}
+
+const outlookPage = (title, text, ok) => `<!doctype html><meta charset="utf-8"><title>${title}</title>
+<body style="font:16px system-ui,sans-serif;padding:32px;max-width:520px"><h2>${title}</h2><p>${text}</p>
+<script>if (${ok} && window.opener) { window.opener.postMessage({ type: "outlook-connected" }, location.origin); setTimeout(() => window.close(), 900); }</script>`;
+
+function startOutlookAuth(req, res) {
+  if (!outlookConfigured()) return sendHtml(res, 400, "<p>Outlook isn't set up yet (MS_CLIENT_ID and MS_CLIENT_SECRET, see the README).</p>");
+  if (!currentUser(req)) return sendHtml(res, 401, "<p>Sign in to FridgeFit first.</p>");
+  const state = crypto.randomBytes(16).toString("hex");
+  addCookie(req, res, OUTLOOK_STATE, state, 600);
+  redirect(res, outlookAuthorizeUrl({ clientId: process.env.MS_CLIENT_ID, redirectUri: outlookRedirect(req), state }));
+}
+
+async function finishOutlookAuth(req, res) {
+  const params = new URL(req.url, "http://localhost").searchParams;
+  const expected = cookies(req)[OUTLOOK_STATE];
+  addCookie(req, res, OUTLOOK_STATE, "", 0);
+  if (params.get("error")) return sendHtml(res, 400, outlookPage("Outlook not connected", `Microsoft said: ${escapeText(params.get("error_description") || params.get("error"))}. Work or school accounts may need their IT's approval; a personal Outlook account works.`, false));
+  if (!expected || params.get("state") !== expected) return sendHtml(res, 400, outlookPage("Outlook not connected", "This sign-in link expired. Close this window and try again.", false));
+  try {
+    const data = await msToken(req, { grant_type: "authorization_code", code: params.get("code") });
+    const me = await (await fetch("https://graph.microsoft.com/v1.0/me?$select=mail,userPrincipalName", { headers: { Authorization: `Bearer ${data.access_token}` } })).json();
+    saveOutlook(req, res, { access_token: data.access_token, refresh_token: data.refresh_token, expires_at: Date.now() + data.expires_in * 1000, email: me.mail || me.userPrincipalName || "" });
+    writeLog({ type: "outlook", event: "connected" });
+    sendHtml(res, 200, outlookPage("Outlook connected", "You can close this window and go back to FridgeFit.", true));
+  } catch (error) {
+    sendHtml(res, 500, outlookPage("Outlook not connected", escapeText(error.message), false));
+  }
+}
+
+async function outlookAccessToken(req, res) {
+  const token = readOutlook(req);
+  if (!token) throw new Error("Outlook isn't connected.");
+  if (token.access_token && token.expires_at > Date.now() + 60_000) return token.access_token;
+  if (!token.refresh_token) throw new Error("Your Outlook sign-in expired. Connect Outlook again.");
+  const data = await msToken(req, { grant_type: "refresh_token", refresh_token: token.refresh_token });
+  saveOutlook(req, res, { ...token, access_token: data.access_token, refresh_token: data.refresh_token || token.refresh_token, expires_at: Date.now() + data.expires_in * 1000 });
+  return data.access_token;
+}
+
+async function handleOutlookScan(req, res) {
+  const config = readConfig();
+  const body = await readBody(req).catch(() => ({}));
+  try {
+    const token = await outlookAccessToken(req, res);
+    const headers = { Authorization: `Bearer ${token}`, Prefer: 'outlook.body-content-type="text"' };
+    // Broad search, then filter to grocery receipts from the last 3 weeks in code (lib/mail.js)
+    const search = encodeURIComponent('"receipt OR order OR delivered OR purchase"');
+    const select = "id,subject,from,receivedDateTime,bodyPreview";
+    const list = await (await fetch(`https://graph.microsoft.com/v1.0/me/messages?$search=${search}&$top=50&$select=${select}`, { headers })).json();
+    if (list.error) throw new Error(`Outlook error: ${list.error.message}`);
+    const picked = pickOutlookReceipts(list.value || [], { max: config.gmailMaxEmails || 5 });
+    const full = await Promise.all(picked.map(async (m) => (await fetch(`https://graph.microsoft.com/v1.0/me/messages/${encodeURIComponent(m.id)}?$select=id,subject,from,receivedDateTime,body,bodyPreview`, { headers })).json()));
+    const emails = await readReceiptEmails(full.filter((m) => !m.error).map((m) => ({
+      id: m.id, subject: m.subject || "", from: `${m.from?.emailAddress?.name || ""} <${m.from?.emailAddress?.address || ""}>`, date: m.receivedDateTime || "", text: outlookMessageText(m),
+    })), config, body.today, "outlook_receipt");
+    writeLog({ type: "outlook", event: "scan", searched: (list.value || []).length, picked: picked.length });
+    sendJson(res, 200, { emails });
+  } catch (error) {
+    writeLog({ type: "outlook", event: "error", error: error.message });
+    sendJson(res, 502, { error: error.message });
+  }
+}
+
+function outlookStatus(req) {
+  const token = readOutlook(req);
+  return { configured: outlookConfigured(), connected: !!token, email: token?.email || "" };
+}
+
+function disconnectOutlook(req, res) {
+  addCookie(req, res, OUTLOOK_COOKIE, "", 0);
+  writeLog({ type: "outlook", event: "disconnected" });
+  sendJson(res, 200, { configured: outlookConfigured(), connected: false, email: "" });
+}
+
 async function handleGmailScan(req, res) {
   const config = readConfig();
   const body = await readBody(req).catch(() => ({}));
@@ -363,7 +823,7 @@ async function handleGmailScan(req, res) {
   try {
     const list = await gmailGet(req, res, session, `/messages?q=${encodeURIComponent(query)}&maxResults=${max}`);
     const ids = (list.messages || []).map((m) => m.id);
-    writeLog({ type: "gmail", event: "search", query, found: ids.length });
+    writeLog({ type: "gmail", event: "search", query: detail(query), found: ids.length });
     // Read the emails at the same time, so the scan stays fast (and inside Vercel's time limit)
     const emails = await Promise.all(ids.map(async (id) => {
       const message = await gmailGet(req, res, session, `/messages/${id}?format=full`);
@@ -374,16 +834,16 @@ async function handleGmailScan(req, res) {
         const result = await readReceipt({ text: messageText(message), today: body.today, ...meta }, config);
         writeLog({
           type: "ai_request", step: "email_receipt", provider: config.provider, model: result.model,
-          latencyMs: Date.now() - started, email: meta,
-          request: result.request,
-          output: { store: result.store, date: result.date, lines: result.lines, problem: result.problem, stopReason: result.stopReason },
+          latencyMs: Date.now() - started, email: detail(meta),
+          request: detail(result.request),
+          output: detail({ store: result.store, date: result.date, lines: result.lines, problem: result.problem, stopReason: result.stopReason }),
           confidence: "per item: high, medium or low (the model's own rating of what the item is, not a probability)",
           usage: result.usage,
         });
         return { ...meta, store: result.store, purchaseDate: result.date, lines: result.lines, problem: result.problem };
       } catch (error) {
         const message = explainError(error);
-        writeLog({ type: "ai_error", step: "email_receipt", model: config.model, latencyMs: Date.now() - started, email: meta, error: message });
+        writeLog({ type: "ai_error", step: "email_receipt", model: config.model, latencyMs: Date.now() - started, email: detail(meta), error: message });
         return { ...meta, lines: [], error: message };
       }
     }));
@@ -415,7 +875,7 @@ function serveLogImage(req, res) {
   fs.createReadStream(file).pipe(res);
 }
 
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon" };
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".webmanifest": "application/manifest+json", ".json": "application/json" };
 
 function serveStatic(req, res) {
   const urlPath = decodeURIComponent(new URL(req.url, "http://localhost").pathname);
@@ -456,31 +916,268 @@ pre{background:#f6f6f6;padding:12px;overflow:auto;font-size:12px;white-space:pre
 <h1>FridgeFit log</h1><p>${lines.length} entries, newest first. File: logs/ai-log.jsonl. <a href="/log">Refresh</a></p>${items || "<p>No entries yet.</p>"}`);
 }
 
-/* ------------------------------ routes ------------------------------ */
+/* ------------------------------ sign-in ------------------------------ */
 
-function needsRealAI(req, res) {
-  const s = status(req);
-  if (s.mode === "real") return false;
-  sendJson(res, s.locked ? 401 : 409, { error: `Real AI is off: ${s.reason}` });
-  return true;
+const callbackUrl = (req) => `${siteOrigin(req)}/auth/callback`;
+const validEmail = (e) => /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,}$/.test(e);
+
+function redirect(res, location) {
+  res.statusCode = 302;
+  res.setHeader("Location", location);
+  res.end();
 }
+
+const signInPage = (title, text) => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${title}</title><body style="font:16px system-ui,sans-serif;padding:32px;max-width:520px;margin:auto"><h2>${title}</h2><p>${text}</p>
+<p><a href="/">Back to FridgeFit</a></p>`;
+
+function requireAccounts(res) {
+  if (LOCAL_MODE || (store && authConfigured())) return true;
+  sendJson(res, 503, { error: "Accounts aren't set up on this server yet (Supabase keys are missing)." });
+  return false;
+}
+
+function startGoogleSignIn(req, res) {
+  if (!requireAccounts(res)) return;
+  const { verifier, challenge } = pkcePair();
+  addCookie(req, res, PKCE_COOKIE, seal({ verifier, exp: Date.now() + 600_000 }), 600);
+  redirect(res, googleAuthorizeUrl({ redirectTo: callbackUrl(req), challenge }));
+}
+
+async function startEmailSignIn(req, res) {
+  if (!requireAccounts(res)) return;
+  const email = String((await readBody(req)).email || "").trim().toLowerCase();
+  if (!validEmail(email)) return sendJson(res, 400, { error: "That doesn't look like an email address." });
+  const { verifier, challenge } = pkcePair();
+  try {
+    await sendEmailSignIn({ email, redirectTo: callbackUrl(req), challenge });
+    addCookie(req, res, PKCE_COOKIE, seal({ verifier, exp: Date.now() + 3_600_000 }), 3600);
+    writeLog({ type: "auth", event: "email_sent" });
+    sendJson(res, 200, { ok: true });
+  } catch (error) {
+    writeLog({ type: "auth", event: "email_error", error: error.message });
+    sendJson(res, error.status === 429 ? 429 : 400, { error: explainAuthError(error) });
+  }
+}
+
+async function verifyEmailSignIn(req, res) {
+  if (!requireAccounts(res)) return;
+  const body = await readBody(req);
+  const email = String(body.email || "").trim().toLowerCase();
+  const code = String(body.code || "").replace(/\s+/g, "");
+  if (!validEmail(email) || !/^\d{6,10}$/.test(code)) return sendJson(res, 400, { error: "Type the code from the email (digits only)." });
+  try {
+    const user = await verifyEmailCode({ email, token: code });
+    startSession(req, res, user);
+    addCookie(req, res, PKCE_COOKIE, "", 0);
+    writeLog({ type: "auth", event: "signed_in", provider: "email_code" });
+    sendJson(res, 200, { ok: true, user: { email: user.email } });
+  } catch (error) {
+    sendJson(res, 400, { error: explainAuthError(error) });
+  }
+}
+
+// Google and the email link both come back here with ?code=
+async function finishSignIn(req, res) {
+  const params = new URL(req.url, "http://localhost").searchParams;
+  const pkce = cookies(req)[PKCE_COOKIE] ? unseal(cookies(req)[PKCE_COOKIE]) : null;
+  addCookie(req, res, PKCE_COOKIE, "", 0);
+  if (params.get("error")) {
+    return sendHtml(res, 400, signInPage("Not signed in", `The sign-in was cancelled or failed (${String(params.get("error_description") || params.get("error")).slice(0, 200)}). Try again.`));
+  }
+  if (!params.get("code")) return redirect(res, "/");
+  if (!pkce || pkce.exp < Date.now()) {
+    return sendHtml(res, 400, signInPage("Almost there",
+      "This link was opened on a different device or browser from the one you started on. Go back to FridgeFit where you typed your email and enter the 6-digit code from the same email instead."));
+  }
+  try {
+    const user = await exchangeCode({ code: params.get("code"), verifier: pkce.verifier });
+    startSession(req, res, user);
+    writeLog({ type: "auth", event: "signed_in", provider: user.provider });
+    redirect(res, "/");
+  } catch (error) {
+    sendHtml(res, 400, signInPage("Not signed in", explainAuthError(error)));
+  }
+}
+
+async function signOut(req, res) {
+  addCookie(req, res, SESSION_COOKIE, "", 0);
+  addCookie(req, res, GMAIL_COOKIE, "", 0);   // on a shared device, signing out also forgets Gmail
+  addCookie(req, res, OUTLOOK_COOKIE, "", 0);
+  sendJson(res, 200, { ok: true });
+}
+
+// Dev-only: sign in as any email without a real email, for automated tests. Never on Vercel.
+async function devLogin(req, res) {
+  if (!devLoginAllowed()) return sendJson(res, 404, { error: "Not found" });
+  const email = String(new URL(req.url, "http://localhost").searchParams.get("email") || "tester@fridgefit.local").toLowerCase();
+  let id = localUserId(email);
+  if (supabaseConfigured()) id = await devFindOrCreateUser(email);
+  startSession(req, res, { id, email });
+  redirect(res, "/");
+}
+
+async function devFindOrCreateUser(email) {
+  const base = process.env.SUPABASE_URL.replace(/\/+$/, "") + "/auth/v1/admin/users";
+  const key = (process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY).trim();
+  const headers = { apikey: key, ...(key.startsWith("eyJ") ? { Authorization: `Bearer ${key}` } : {}), "Content-Type": "application/json" };
+  const created = await fetch(base, { method: "POST", headers, body: JSON.stringify({ email, email_confirm: true }) });
+  if (created.ok) return (await created.json()).id;
+  const list = await (await fetch(`${base}?per_page=1000`, { headers })).json();
+  const hit = (list.users || []).find((u) => (u.email || "").toLowerCase() === email);
+  if (!hit) throw new Error(`Couldn't create or find the dev user ${email}.`);
+  return hit.id;
+}
+
+/* ------------------------------ account data ------------------------------ */
+
+// Returns the signed-in person, or sends 401/503 and returns null
+function requireUser(req, res) {
+  if (!store) { sendJson(res, 503, { error: "Accounts aren't set up on this server yet." }); return null; }
+  const user = currentUser(req);
+  if (!user) { sendJson(res, 401, { error: "Please sign in.", signIn: true }); return null; }
+  return user;
+}
+
+async function withUser(req, res, fn) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  try {
+    sendJson(res, 200, await fn(user, req.method === "GET" || req.method === "DELETE" ? {} : await readBody(req)));
+  } catch (error) {
+    writeLog({ type: "data_error", path: req.url, error: error.message });
+    sendJson(res, error.status || 500, { error: error.status ? error.message : "Couldn't save that. Check your connection and try again." });
+  }
+}
+
+async function deleteAccount(req, res) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const token = readToken(req);
+  if (token?.refresh_token || token?.access_token) {
+    await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(token.refresh_token || token.access_token)}`, { method: "POST" }).catch(() => {});
+  }
+  await deleteUserData(store, user);
+  if (supabaseConfigured() && !user.local) await deleteAuthUser({ userId: user.id });
+  addCookie(req, res, SESSION_COOKIE, "", 0);
+  addCookie(req, res, GMAIL_COOKIE, "", 0);
+  addCookie(req, res, OUTLOOK_COOKIE, "", 0);
+  writeLog({ type: "auth", event: "account_deleted" });
+  sendJson(res, 200, { ok: true });
+}
+
+/* ------------------------------ AI gate ------------------------------ */
+
+// Every AI step goes through here: real AI on, signed in, and under today's limit.
+// Returns true when it already sent the response (blocked).
+async function blockedFromAI(req, res) {
+  const s = status(req);
+  if (s.mode !== "real") { sendJson(res, 409, { error: `Real AI is off: ${s.reason}` }); return true; }
+  const user = requireUser(req, res);
+  if (!user) return true;
+  const usage = await chargeAI(store, user, dailyLimit());
+  if (!usage.allowed) {
+    writeLog({ type: "ai_limit", limit: usage.limit });
+    sendJson(res, 429, { error: `You've used today's ${usage.limit} AI requests. They reset at midnight UTC.`, limitReached: true, limit: usage.limit });
+    return true;
+  }
+  return false;
+}
+
+/* ------------------------------ routes ------------------------------ */
 
 export async function handler(req, res) {
   try {
     const { pathname } = new URL(req.url, "http://localhost");
     const route = `${req.method} ${pathname}`;
     if (route === "GET /api/status") return sendJson(res, 200, status(req));
-    if (route === "POST /api/tonight") return needsRealAI(req, res) || (await handleTonight(req, res));
-    if (route === "POST /api/photo") return needsRealAI(req, res) || (await handleImageStep(req, res, photoStep));
-    if (route === "POST /api/receipt") return needsRealAI(req, res) || (await handleImageStep(req, res, receiptStep));
-    if (route === "GET /api/gmail/status") return sendJson(res, 200, gmailStatus(req));
-    if (route === "POST /api/gmail/scan") return needsRealAI(req, res) || (await handleGmailScan(req, res));
+
+    // Sign-in (Google sign-in is /auth/signin/google; /auth/google is the separate Gmail connection)
+    if (route === "GET /auth/signin/google") return startGoogleSignIn(req, res);
+    if (route === "POST /auth/email") return await startEmailSignIn(req, res);
+    if (route === "POST /auth/email/verify") return await verifyEmailSignIn(req, res);
+    if (route === "GET /auth/callback") return await finishSignIn(req, res);
+    if (route === "POST /auth/logout") return await signOut(req, res);
+    if (route === "GET /auth/dev-login") return await devLogin(req, res);
+
+    // The person's saved data
+    if (route === "GET /api/me") {
+      const q = new URL(req.url, "http://localhost").searchParams;
+      return await withUser(req, res, async (user) => ({
+        ...(await loadMe(store, user, { limit: dailyLimit() })),
+        history: await history(store, user, { today: q.get("today"), tzOffset: q.get("tz"), catalog: await loadCatalog().catch(() => []) }),
+      }));
+    }
+    if (route === "PUT /api/profile") return await withUser(req, res, (user, body) => saveProfile(store, user, body));
+    if (route === "PUT /api/inventory") return await withUser(req, res, (user, body) => syncInventory(store, user, body));
+    if (route === "PUT /api/marks") return await withUser(req, res, (user, body) => syncMarks(store, user, body));
+    if (route === "POST /api/meals") return await withUser(req, res, (user, body) => addMeal(store, user, body));
+    if (req.method === "PATCH" && pathname.startsWith("/api/meals/")) {
+      const mealId = decodeURIComponent(pathname.slice("/api/meals/".length));
+      return await withUser(req, res, (user, body) => updateMeal(store, user, mealId, body));
+    }
+    if (route === "GET /api/history") {
+      const q = new URL(req.url, "http://localhost").searchParams;
+      return await withUser(req, res, async (user) => history(store, user, { today: q.get("today"), tzOffset: q.get("tz"), catalog: await loadCatalog().catch(() => []) }));
+    }
+    if (route === "DELETE /api/account") return await deleteAccount(req, res);
+
+    // Recipes from the catalog, ranked for this person (no AI, no daily limit)
+    if (route === "POST /api/recipes/shortlist") return await recipeRoute(req, res, (c, ctx) => rank.tonightFallback(c, ctx));
+    if (route === "POST /api/recipes/search") return await recipeRoute(req, res, (c, ctx, b) => rank.search(c, ctx, String(b.query || "").slice(0, 200), b.chip || null));
+    if (route === "POST /api/recipes/similar") return await recipeRoute(req, res, (c, ctx, b) => rank.similar(c, ctx, String(b.recipeId || "")));
+    if (route === "POST /api/recipes/replacement") return await recipeRoute(req, res, (c, ctx, b) => rank.replacement(c, ctx, String(b.recipeId || ""), String(b.prompt || ""), b.ingKey ? String(b.ingKey) : null));
+    if (route === "POST /api/recipes/next") return await recipeRoute(req, res, (c, ctx) => rank.next(c, ctx));
+    if (route === "POST /api/recipes/get") return await recipeRoute(req, res, (c, ctx, b) => rank.byIds(c, ctx, (Array.isArray(b.ids) ? b.ids : []).slice(0, 100).map(String)));
+
+    // AI steps
+    if (route === "POST /api/tonight") return (await blockedFromAI(req, res)) || (await handleTonight(req, res));
+    if (route === "POST /api/swaps") return (await blockedFromAI(req, res)) || (await handleSwaps(req, res));
+    if (route === "POST /api/receipt-text") return (await blockedFromAI(req, res)) || (await handleReceiptText(req, res));
+    if (route === "POST /api/photo") return (await blockedFromAI(req, res)) || (await handleImageStep(req, res, photoStep));
+    if (route === "POST /api/receipt") return (await blockedFromAI(req, res)) || (await handleImageStep(req, res, receiptStep));
+
+    // Gmail (invite-only beta)
+    if (route === "GET /api/gmail/status") return sendJson(res, 200, await gmailStatus(req));
+    if (route === "POST /api/gmail/request") return await withUser(req, res, (user, body) => requestGmail(store, user, body));
+    if (route === "POST /api/gmail/scan") {
+      if (!(await gmailAllowed(req))) return sendJson(res, 403, { error: "Gmail is in an invite-only beta for now." });
+      return (await blockedFromAI(req, res)) || (await handleGmailScan(req, res));
+    }
     if (route === "POST /api/gmail/disconnect") return await disconnectGmail(req, res);
-    if (route === "GET /auth/google") return startGmailAuth(req, res);
+    if (route === "GET /auth/google") return await startGmailAuth(req, res);
+
+    // Forwarding inbox (everyone), and the admin connecting it
+    if (route === "GET /api/forward/status") return await forwardStatus(req, res);
+    if (route === "POST /api/forward/senders") return await withUser(req, res, (user, body) => addSender(store, user, body, newSenderCode));
+    if (route === "DELETE /api/forward/senders") return await withUser(req, res, async (user) => removeSender(store, user, { email: new URL(req.url, "http://localhost").searchParams.get("email") }));
+    if (route === "POST /api/forward/scan") return (await blockedFromAI(req, res)) || (await handleForwardScan(req, res));
+    if (route === "GET /api/forward/gmail-code") return await forwardGmailCode(req, res);
+    if (route === "GET /auth/inbox") return await startInboxAuth(req, res);
+
+    // Outlook connect (everyone, read-only)
+    if (route === "GET /api/outlook/status") return sendJson(res, 200, outlookStatus(req));
+    if (route === "POST /api/outlook/scan") return (await blockedFromAI(req, res)) || (await handleOutlookScan(req, res));
+    if (route === "POST /api/outlook/disconnect") return disconnectOutlook(req, res);
+    if (route === "GET /auth/outlook") return startOutlookAuth(req, res);
+    if (route === "GET /auth/outlook/callback") return await finishOutlookAuth(req, res);
+
+    // Admin: Gmail beta requests (only for ADMIN_EMAILS)
+    if (route === "GET /api/admin/gmail" || route === "POST /api/admin/gmail") {
+      const user = currentUser(req);
+      if (!isAdmin(user)) return sendJson(res, 404, { error: "Not found" });
+      return await withUser(req, res, (u, body) => (req.method === "GET" ? listGmailRequests(store) : decideGmail(store, body)));
+    }
     if (route === "GET /auth/google/callback") return await finishGmailAuth(req, res);
+
+    // The data loop: every tap and piece of feedback
     if (route === "POST /api/log") {
       const body = await readBody(req);
-      writeLog({ type: "ui_event", event: String(body.type || "event").slice(0, 40), message: String(body.message || "").slice(0, 4000) });
+      const type = String(body.type || "event").slice(0, 40);
+      const message = String(body.message || "").slice(0, 4000);
+      writeLog({ type: "ui_event", event: type, message: ON_VERCEL ? undefined : message });
+      const user = currentUser(req);
+      if (store && user) await logEvent(store, user, { type, message }).catch((e) => writeLog({ type: "data_error", error: e.message }));
       return sendJson(res, 200, { ok: true });
     }
     if (route === "GET /log") return serveLogPage(res);
@@ -496,9 +1193,12 @@ export async function handler(req, res) {
 const runDirectly = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (runDirectly) {
   http.createServer(handler).listen(PORT, "127.0.0.1", () => {
-    const s = status({ headers: { "x-fridgefit-passcode": process.env.APP_PASSCODE || "" } });
+    const s = status({ headers: {} });
     console.log(`FridgeFit is running at http://localhost:${PORT}`);
     console.log(s.mode === "real" ? `AI: real (${s.model})` : `AI: simulated (${s.reason})`);
+    console.log(LOCAL_MODE
+      ? "Accounts: laptop mode (one person, saved to data/local-db.json)"
+      : `Accounts: Supabase${supabaseConfigured() ? "" : " auth only — database keys missing"}${devLoginAllowed() ? " · dev login on at /auth/dev-login" : ""}`);
     console.log(`Gmail: ${gmailConfigured() ? "ready to connect" : "not set up (see README)"}`);
     console.log(`Log: http://localhost:${PORT}/log   (file: logs/ai-log.jsonl)`);
     console.log("Press Ctrl+C to stop.");
