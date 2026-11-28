@@ -497,3 +497,5 @@ a.btn.block { display: flex; }
 .recipe-hero.photo { height: 190px; padding: 0; background-size: cover; background-position: center; background-color: var(--green-soft); }
 .loading-card.small { padding: 12px 14px; font-size: 13px; }
 .credit a { color: var(--green); }
+.paste-box { width: 100%; padding: 12px 14px; border: 1.5px solid var(--line); border-radius: 12px; font: inherit; font-size: 14px; background: #fff; color: var(--ink); resize: vertical; }
+.paste-box:focus { outline: none; border-color: var(--green); }

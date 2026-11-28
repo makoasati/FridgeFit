@@ -599,9 +599,13 @@ screens.addGroceries = () => {
     title: { first: "Snap your fridge or pantry", again: "Add another photo" },
     hint: real ? "Catches food that isn't on a receipt. AI asks about anything it can't tell." : "Optional extra, not required.",
     badge: real ? null : { cls: "light", text: "Optional" } })}
-  ${sourceCard({ key: "email", icon: "📧", onclick: "connectEmail()",
+  ${real ? sourceCard({ key: "paste", icon: "📋", onclick: "pasteReceipt()",
+    title: { first: "Paste a receipt email", again: "Paste another email" },
+    hint: "Copy an order confirmation or e-receipt and paste it. Nothing to connect." }) : ""}
+  ${!real || GMAIL.allowed ? sourceCard({ key: "email", icon: "📧", onclick: "connectEmail()",
     title: { first: "Connect Gmail", again: "Scan Gmail again" },
-    hint: real ? "Finds grocery receipts and orders from the last 3 weeks. Read-only." : "Simulated: no real account is connected." })}
+    hint: real ? "Finds grocery receipts and orders from the last 3 weeks. Read-only." : "Simulated: no real account is connected.",
+    badge: real && BACKEND.accounts !== "local" ? { cls: "light", text: "Beta" } : null }) : ""}
   ${count
     ? `<button class="btn primary block" onclick="go('perishables')">Review my ${count} perishable${count === 1 ? "" : "s"} →</button>`
     : expectationCard("estimate")}`;
@@ -685,9 +689,9 @@ screens.perishables = () => {
 
 /* Add something the receipt or photo missed. The user says roughly when it needs using. */
 const ADD_WHEN = {
-  urgent: { label: "In 1 to 2 days", freshness: "You said: use within 1 to 2 days" },
-  soon: { label: "In a few days", freshness: "You said: use within a few days" },
-  week: { label: "A week or more", freshness: "You said: good for a week or more" },
+  urgent: { label: "In 1 to 2 days", freshness: "You said: use within 1 to 2 days", minDays: 1, maxDays: 2 },
+  soon: { label: "In a few days", freshness: "You said: use within a few days", minDays: 3, maxDays: 4 },
+  week: { label: "A week or more", freshness: "You said: good for a week or more", minDays: 7, maxDays: 10 },
 };
 
 function addItemForm() {
@@ -713,16 +717,22 @@ function pickAddWhen(k) {
   render();
 }
 
-/* An item the user named themselves. If it's a food the recipes know, it gets that id so recipes can count it. */
+/* An item the user named themselves. Recipes match it by its standard name. (In the plain-file demo,
+   one of the 6 demo foods gets the demo id so the built-in recipes can count it.) */
 function makeUserItem(name, qty, when, note) {
   const words = { spinach: /spinach/i, tomatoes: /tomato/i, chicken: /chicken/i, feta: /feta/i, yogurt: /yog(h)?urt/i, eggs: /\beggs?\b/i };
-  const knownId = Object.keys(words).find((k) => words[k].test(name) && !state.inventory.some((i) => i.id === k));
+  const knownId = BACKEND.available ? null : Object.keys(words).find((k) => words[k].test(name) && !state.inventory.some((i) => i.id === k));
   const known = knownId ? SIM.perishables.find((p) => p.id === knownId) : null;
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "food";
   return {
-    id: knownId || `item-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${state.inventory.length}`,
+    id: knownId || `item-${slug}-${Date.now().toString(36)}`,
     name,
     qty,
     canonical: FFFood.standardName(name),
+    purchasedOn: localDate(),
+    minDays: ADD_WHEN[when].minDays,
+    maxDays: ADD_WHEN[when].maxDays,
+    freshnessSource: "you",
     emoji: known ? known.emoji : (typeof foodIcon === "function" ? foodIcon(name, "Other") : "🍱"),
     category: known ? known.category : "Other",
     freshness: ADD_WHEN[when].freshness,
@@ -1945,8 +1955,8 @@ function keepCooking() {
 
 /* =========================== 7. RENDER =========================== */
 function renderAppBar() {
-  const setupScreens = ["quizPrefs", "quizTaste", "addGroceries", "receipt", "receiptPhoto", "fridgePhoto", "email", "scanReview", "perishables"];
-  const back = { quizTaste: "quizPrefs", addGroceries: "quizTaste", receipt: "addGroceries", fridgePhoto: "addGroceries", receiptPhoto: "addGroceries", email: "addGroceries", scanReview: "addGroceries", perishables: state.receiptStage === "scanned" ? "receipt" : "addGroceries", recipe: "home" }[state.screen];
+  const setupScreens = ["quizPrefs", "quizTaste", "addGroceries", "receipt", "receiptPhoto", "fridgePhoto", "email", "pasteReceipt", "scanReview", "perishables"];
+  const back = { quizTaste: "quizPrefs", addGroceries: "quizTaste", receipt: "addGroceries", fridgePhoto: "addGroceries", receiptPhoto: "addGroceries", email: "addGroceries", pasteReceipt: "addGroceries", scanReview: "addGroceries", perishables: state.receiptStage === "scanned" ? "receipt" : "addGroceries", recipe: "home" }[state.screen];
   document.getElementById("appbar").innerHTML = `
     ${back ? `<button class="back" onclick="go('${back}')" aria-label="Back">‹</button>` : `<span class="back-spacer"></span>`}
     <div class="brand"><span class="leaf">🌿</span>FridgeFit</div>

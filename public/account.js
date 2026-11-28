@@ -53,7 +53,7 @@ async function loadSavedData() {
     state.tasteAnswers = p.tasteAnswers || {};
     state.setupDone = !!p.setupDone;
   }
-  state.inventory = me.inventory || [];
+  state.inventory = (me.inventory || []).map((item) => (typeof refreshFreshness === "function" ? refreshFreshness(item) : item));
   state.saved = me.marks.saved || [];
   state.rejected = (me.marks.rejected || []).map((r) => r.recipeId);
   state.rejectedReasons = Object.fromEntries((me.marks.rejected || []).map((r) => [r.recipeId, r.reason]));

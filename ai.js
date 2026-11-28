@@ -1,12 +1,11 @@
-// The real AI steps in FridgeFit:
-//   1. pickTonightRecipes: choose tonight's 3 recipes and write the reason on each card
+// The AI steps in FridgeFit:
+//   1. pickTonightRecipes: choose tonight's 3 recipes from a code-built shortlist and write the reason on each card
 //   2. detectPhotoItems: list the perishables in a fridge or pantry photo, and mark what it can't identify
-//   3. readReceipt: read a receipt photo or a grocery order email, line by line
-// Everything else in the app stays simulated (see public/simulated_responses.js).
+//   3. readReceipt: read a receipt photo, a grocery order email, or pasted email text, line by line
+//   4. enrichRecipes: one-off tidy-up of imported recipes (scripts/import-mealdb.js --enrich)
+//   5. suggestSwaps: substitutes for one ingredient
+// Matching food to recipes happens in code (public/lib/food.js, lib/rank.js), not here.
 import Anthropic from "@anthropic-ai/sdk";
-
-// The food ids the recipe catalog knows about. Items that match one of these can be used by recipes.
-export const KNOWN_ITEMS = ["spinach", "tomatoes", "chicken", "feta", "yogurt", "eggs"];
 
 /* ------------------------------ shared ------------------------------ */
 
@@ -51,14 +50,12 @@ const today = () => new Date().toLocaleDateString("en-CA");
 // Freshness comes back as whole numbers of days. The app turns them into the label the user sees,
 // so the wording stays consistent and the date arithmetic is done in code, not by the model.
 const ITEM_RULES = `- name: what it is, in plain words, as specific as you can (for example "Baby spinach" or "Bell peppers").
-- matchesKnownItem: use one of these if it is clearly that food, otherwise "none": spinach (baby spinach or other loose leafy greens like it), tomatoes (fresh tomatoes, including cherry tomatoes), chicken (raw chicken), feta, yogurt, eggs.
 - category: Produce, Meat (including fish), Dairy (including eggs) or Other.
 - amount: a rough amount, for example "1 bag", "about 6" or "half a tub".
 - confidence: how sure you are about what the item is (not how fresh it is). high when you are sure, medium when it is partly hidden or the label is hard to read, low when you are guessing.`;
 
 const itemProperties = {
   name: { type: "string" },
-  matchesKnownItem: { type: "string", enum: [...KNOWN_ITEMS, "none"] },
   category: { type: "string", enum: ["Produce", "Meat", "Dairy", "Other"] },
   amount: { type: "string" },
   confidence: { type: "string", enum: ["high", "medium", "low"] },
@@ -224,7 +221,7 @@ List every purchased item. Skip totals, subtotals, tax, payment, savings, loyalt
 For perishable lines, also fill in:
 ${ITEM_RULES}
 - fridgeLifeMin and fridgeLifeMax: how many days this food usually keeps in the fridge after it's bought, as whole numbers, for example 5 and 7 for baby spinach. Count from the day of purchase, not from today, and don't adjust for the receipt date: the app does that.
-For an unclear line, fill these fields from your best guess, with low confidence. For pantry and nonfood lines, use name as written, matchesKnownItem none, category Other, amount empty, fridgeLifeMin and fridgeLifeMax 0, and confidence high.
+For an unclear line, fill these fields from your best guess, with low confidence. For pantry and nonfood lines, use name as written, category Other, amount empty, fridgeLifeMin and fridgeLifeMax 0, and confidence high.
 
 Also give the store name if it is shown, and the purchase date as YYYY-MM-DD if it is shown. Otherwise leave them empty. If this isn't a grocery receipt or order, or you can't read it, return no lines and say why in problem. Otherwise leave problem empty. Answer by calling the report_receipt tool.`;
 

@@ -27,10 +27,10 @@ window.addEventListener("message", (e) => {
 });
 
 function newScan(source) {
-  return { source, stage: "pick", dataUrl: null, image: null, error: "", receipt: null, emails: null, items: [], questions: [] };
+  return { source, stage: "pick", dataUrl: null, image: null, error: "", receipt: null, emails: null, items: [], questions: [], text: "" };
 }
 
-const SOURCE_LABEL = { receipt: "receipt", photo: "photo", email: "email" };
+const SOURCE_LABEL = { receipt: "receipt", photo: "photo", email: "email", paste: "pasted email" };
 
 /* ---------------------------- entry points ---------------------------- */
 
@@ -53,6 +53,54 @@ function snapFridge() {
   log("Setup", "Chose: Snap your fridge or pantry (real AI)");
   state.scan = newScan("photo");
   go("fridgePhoto");
+}
+
+/* Paste a receipt or order email: works for everyone, no Gmail access needed */
+function pasteReceipt() {
+  log("Setup", "Chose: Paste a receipt email (real AI)");
+  state.scan = newScan("paste");
+  go("pasteReceipt");
+}
+
+screens.pasteReceipt = () => {
+  const s = state.scan;
+  const reading = s.stage === "reading";
+  return `
+    ${setupProgress(4)}
+    <h2>Paste a receipt email</h2>
+    <p class="muted">Open an order confirmation or e-receipt (Instacart, Walmart, Whole Foods, Amazon Fresh…), select all, copy, and paste it here. We'll pick out the perishables.</p>
+    ${s.error ? `<div class="notice warn">${escapeHtml(s.error)}</div>` : ""}
+    <textarea id="pasteBox" class="paste-box" rows="10" placeholder="Paste the email here" ${reading ? "disabled" : ""}
+      oninput="state.scan.text = this.value">${escapeHtml(s.text || "")}</textarea>
+    <p class="small-text muted">Only the text you paste is read. It isn't stored.</p>
+    ${reading
+      ? `<div class="loading-card"><div class="spinner"></div><span>Reading your receipt…</span></div>`
+      : `<button class="btn primary block" onclick="readPastedReceipt()">🔍 Find my groceries</button>`}
+    ${reading ? "" : backLink()}`;
+};
+
+async function readPastedReceipt() {
+  const s = state.scan;
+  s.text = (document.getElementById("pasteBox") || {}).value || s.text || "";
+  if (s.text.trim().length < 20) { s.error = "Paste the whole email first. It looks too short to be a receipt."; return render(); }
+  Object.assign(s, { stage: "reading", error: "" });
+  render();
+  try {
+    const res = await apiFetch("/api/receipt-text", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: s.text, today: localDate() }) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (!data.lines.length) throw new Error(`We couldn't find any groceries in that text${data.problem ? `: ${data.problem}` : "."} Try pasting the full email.`);
+    s.receipt = { store: data.store, date: data.date, lines: data.lines };
+    addReceiptLines(s, data.lines, data.store ? `in your ${data.store} email` : "in the email you pasted", data.date);
+    log("AI", `Pasted email (${data.model}): ${data.store || "store unknown"}, ${data.lines.length} lines: ${summarizeLines(data.lines)}`);
+    s.text = "";                                   // done with it; don't keep the email around
+    s.stage = "review";
+    go("scanReview");
+  } catch (error) {
+    log("AI", `Pasted email failed: ${error.message}`);
+    Object.assign(s, { stage: "pick", error: error.message.startsWith("We couldn't") ? error.message : `The AI didn't answer: ${error.message}` });
+    render();
+  }
 }
 
 function connectEmail() {
@@ -428,7 +476,7 @@ function emailView(emails) {
 }
 
 function receiptDateNote(s) {
-  if (s.source !== "receipt" || !s.receipt || !s.receipt.date) return "";
+  if ((s.source !== "receipt" && s.source !== "paste") || !s.receipt || !s.receipt.date) return "";
   const age = daysSince(s.receipt.date);
   if (age <= 14) return "";
   const past = s.items.filter((i) => freshnessFor({ ...i, purchaseDate: s.receipt.date }).pastLife).length;
@@ -439,7 +487,7 @@ screens.scanReview = () => {
   const s = state.scan;
   const marked = s.questions.filter((q) => q.x !== null);
   const open = s.questions.filter((q) => q.status === "open").length;
-  const top = s.source === "photo" ? photoWithMarkers(s) : s.source === "receipt" ? receiptView(s.receipt) : emailView(s.emails);
+  const top = s.source === "photo" ? photoWithMarkers(s) : s.source === "receipt" || s.source === "paste" ? receiptView(s.receipt) : emailView(s.emails);
   const askLine = !s.questions.length ? ""
     : open ? ` ${open} thing${open === 1 ? "" : "s"} we couldn't identify ${open === 1 ? "is" : "are"} ${s.source === "photo" ? "marked ? on the photo" : "listed below"}. Tell us what ${open === 1 ? "it is" : "they are"}, or skip.`
     : " Thanks, that's everything we asked about.";
@@ -452,7 +500,7 @@ screens.scanReview = () => {
     ${s.items.length ? `<div class="found-list">${s.items.map((i) => `<span class="found-chip">${escapeHtml(i.name)}${i.confidence !== "high" ? ` <small>${i.confidence === "low" ? "not sure" : "fairly sure"}</small>` : ""}</span>`).join("")}</div>` : ""}
     ${s.questions.map((q) => questionCard(q, marked.indexOf(q) + 1)).join("")}
     <button class="btn primary block" onclick="commitScan()">Continue to my perishables</button>
-    <button class="link" onclick="${s.source === "receipt" ? "snapReceipt()" : s.source === "photo" ? "snapFridge()" : "connectEmail()"}">Start this one again</button>`;
+    <button class="link" onclick="${{ receipt: "snapReceipt()", photo: "snapFridge()", paste: "pasteReceipt()" }[s.source] || "connectEmail()"}">Start this one again</button>`;
 };
 
 /* --------------------- freshness labels, icons, wording --------------------- */
@@ -460,7 +508,7 @@ screens.scanReview = () => {
 // Whole days since a purchase date (0 if unknown or in the future)
 // A purchase date as a local calendar day. "2026-11-16" means that day where the user is, not in UTC.
 function parseDay(dateText) {
-  const m = /^(d{4})-(d{2})-(d{2})$/.exec(String(dateText || "").trim());
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateText || "").trim());
   const d = m ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date(Date.parse(dateText || ""));
   return isNaN(d) ? null : d;
 }
@@ -533,10 +581,12 @@ function scanItemsToInventory(items, source) {
     if (used.has(id)) id = `${id}-${n}`;
     used.add(id);
     const category = ["Produce", "Meat", "Dairy"].includes(it.category) ? it.category : "Other";
-    const fresh = freshnessFor(it);
+    const basis = freshnessBasis(it);
+    const fresh = freshnessFor({ fridgeLifeMin: basis.minDays, fridgeLifeMax: basis.maxDays, purchaseDate: basis.purchasedOn });
     return {
       id,
       name: it.name,
+      ...basis,                                   // purchase date + fridge-life range: freshness is recomputed from these
       canonical: FFFood.standardName(it.name),   // what recipes match on ("Chicken thighs" → "chicken")
       emoji: foodIcon(it.name, category),
       qty: it.amount || "some",
@@ -550,6 +600,43 @@ function scanItemsToInventory(items, source) {
       source,
     };
   });
+}
+
+/* What freshness is computed from, saved with each item so the label is right on every visit:
+   the purchase date and the food's fridge life in days from that date.
+   - Receipts and emails give a purchase date and the AI's usual fridge life.
+   - Photos give days left from today, so today counts as the purchase date.
+   - When the USDA FoodKeeper table is loaded (window.FFShelfLife), it replaces the AI's estimate.
+   High-risk foods (meat, fish, dairy, eggs) never get a longer range than the AI or the table gives. */
+function freshnessBasis(it) {
+  const dayOk = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ""));
+  const photo = Number.isFinite(it.daysLeftMin);
+  const purchasedOn = !photo && dayOk(it.purchaseDate) ? it.purchaseDate : localDate();
+  let minDays = photo ? it.daysLeftMin : it.fridgeLifeMin;
+  let maxDays = photo ? it.daysLeftMax : it.fridgeLifeMax;
+  let freshnessSource = "ai";
+  const usda = typeof FFShelfLife !== "undefined" && FFShelfLife.lookupShelfLife ? FFShelfLife.lookupShelfLife(it.name) : null;
+  if (usda && Number.isFinite(usda.fridgeMaxDays)) {
+    const high = usda.highRisk || FFFood.isHighRisk(it.name);
+    const uMin = usda.fridgeMinDays ?? usda.fridgeMaxDays;
+    const uMax = high ? uMin : usda.fridgeMaxDays;           // round down for high-risk food
+    if (photo) { minDays = Math.min(minDays ?? uMin, uMin); maxDays = Math.min(maxDays ?? uMax, uMax); }
+    else { minDays = uMin; maxDays = uMax; }
+    freshnessSource = "usda";
+  }
+  minDays = Number.isFinite(minDays) ? Math.max(0, Math.round(minDays)) : null;
+  maxDays = Number.isFinite(maxDays) ? Math.max(minDays || 0, Math.round(maxDays)) : null;
+  return { purchasedOn, minDays, maxDays, freshnessSource };
+}
+
+/* Recompute an item's freshness label and urgency for today from what was saved. Items the person
+   timed themselves ("In a few days") keep their own wording until a day has passed. */
+function refreshFreshness(item) {
+  if (!item || !item.purchasedOn || !Number.isFinite(item.maxDays)) return item;
+  const fresh = freshnessFor({ fridgeLifeMin: item.minDays ?? item.maxDays, fridgeLifeMax: item.maxDays, purchaseDate: item.purchasedOn });
+  if (item.source === "user" && daysSince(item.purchasedOn) === 0) return item;
+  Object.assign(item, { freshness: item.source === "user" ? fresh.freshness.replace("Estimated:", "Your estimate:") : fresh.freshness, urgency: fresh.urgency, pastLife: fresh.pastLife });
+  return item;
 }
 
 /* Add new items to the list. If an item is already there, keep what's there and count it. */
@@ -581,7 +668,7 @@ function commitScan() {
   const prev = state.sourcesDone[s.source] || { items: 0, scans: 0 };
   const items = prev.items + added;
   const scans = prev.scans + 1;
-  const what = { receipt: `receipt${scans === 1 ? "" : "s"}`, photo: `photo${scans === 1 ? "" : "s"}`, email: `Gmail scan${scans === 1 ? "" : "s"}` }[s.source];
+  const what = { receipt: `receipt${scans === 1 ? "" : "s"}`, photo: `photo${scans === 1 ? "" : "s"}`, email: `Gmail scan${scans === 1 ? "" : "s"}`, paste: `pasted email${scans === 1 ? "" : "s"}` }[s.source];
   state.sourcesDone[s.source] = { items, scans, note: `${items} item${items === 1 ? "" : "s"} from ${scans} ${what}. Tap to add more.` };
   state.scan = newScan(null);
   go("addGroceries");
@@ -591,7 +678,7 @@ function commitScan() {
 function photoSummary() {
   const s = state.scanSummary;
   if (!s) return "";
-  const icon = { receipt: "🧾", photo: "📷", email: "📧" }[s.source];
+  const icon = { receipt: "🧾", photo: "📷", email: "📧", paste: "📋" }[s.source];
   const parts = [`Your ${SOURCE_LABEL[s.source]} had ${s.found} perishable${s.found === 1 ? "" : "s"}`];
   if (s.answered) parts.push(`plus ${s.answered} you told us about`);
   const tail = [s.added && `${s.added} added to your list`, s.already && `${s.already} already on your list`].filter(Boolean).join(", ");

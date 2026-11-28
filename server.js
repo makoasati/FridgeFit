@@ -315,6 +315,29 @@ async function handleSwaps(req, res) {
   }
 }
 
+/* ------------------------- AI step: pasted receipt email ------------------------- */
+// For everyone, no Gmail needed: the person pastes an order confirmation or e-receipt. The text is read
+// once and not stored; hosted, it isn't logged either.
+
+async function handleReceiptText(req, res) {
+  const config = readConfig();
+  const body = await readBody(req, 300_000);
+  const text = String(body.text || "").replace(/\s+\n/g, "\n").trim().slice(0, 15000);
+  if (text.length < 20) return sendJson(res, 400, { error: "Paste the whole email first. It looks too short to be a receipt." });
+  const started = Date.now();
+  try {
+    const result = await readReceipt({ text, today: body.today, from: "(pasted by the user)", date: "(not given)", subject: "(pasted by the user)" }, config);
+    writeLog({ type: "ai_request", step: "pasted_receipt", provider: config.provider, model: result.model, latencyMs: Date.now() - started,
+      chars: text.length, lines: result.lines.length, request: detail(result.request),
+      output: detail({ store: result.store, date: result.date, lines: result.lines, problem: result.problem }), usage: result.usage });
+    sendJson(res, 200, { store: result.store, date: result.date, lines: result.lines, problem: result.problem, model: result.model });
+  } catch (error) {
+    const message = explainError(error);
+    writeLog({ type: "ai_error", step: "pasted_receipt", model: config.photoModel || config.model, latencyMs: Date.now() - started, error: message });
+    sendJson(res, 502, { error: message });
+  }
+}
+
 /* -------------------- AI steps that read a photo -------------------- */
 
 // On a laptop the photo is saved to logs/images so you can see exactly what the AI looked at,
@@ -836,6 +859,7 @@ export async function handler(req, res) {
     // AI steps
     if (route === "POST /api/tonight") return (await blockedFromAI(req, res)) || (await handleTonight(req, res));
     if (route === "POST /api/swaps") return (await blockedFromAI(req, res)) || (await handleSwaps(req, res));
+    if (route === "POST /api/receipt-text") return (await blockedFromAI(req, res)) || (await handleReceiptText(req, res));
     if (route === "POST /api/photo") return (await blockedFromAI(req, res)) || (await handleImageStep(req, res, photoStep));
     if (route === "POST /api/receipt") return (await blockedFromAI(req, res)) || (await handleImageStep(req, res, receiptStep));
 
