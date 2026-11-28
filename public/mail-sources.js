@@ -19,9 +19,10 @@ function refreshForwardStatus() {
   }).catch(() => {});
 }
 
-function openForward() {
-  log("Setup", "Chose: Forward receipts by email");
+function openForward(gmailHowTo = false) {
+  log("Setup", `Chose: Forward receipts by email${gmailHowTo ? " (from Gmail)" : ""}`);
   state.scan = newScan("forward");
+  state.scan.openGmailHowTo = !!gmailHowTo;
   FORWARD.code = null;
   refreshForwardStatus();
   go("forward");
@@ -62,7 +63,7 @@ screens.forward = () => {
       <button class="btn ghost small" onclick="addForwardSender()">Add</button>
     </div>
 
-    <details class="howto"><summary>Forward automatically from Gmail</summary>
+    <details class="howto" ${s.openGmailHowTo ? "open" : ""}><summary>Forward automatically from Gmail</summary>
       <ol>
         <li>In Gmail on a computer: Settings → See all settings → <b>Forwarding and POP/IMAP</b> → Add a forwarding address → paste the address above.</li>
         <li>Gmail sends us a confirmation code. Get it here: <button class="btn ghost small" onclick="getGmailForwardCode()">Get my code</button>
@@ -226,7 +227,7 @@ function emailSourceCards(real) {
   return [
     FORWARD.available ? sourceCard({ key: "forward", icon: "📨", onclick: "openForward()",
       title: { first: "Forward receipts by email", again: "Check forwarded receipts" },
-      hint: "Forward receipts to FridgeFit's address. Works with any email." }) : "",
+      hint: "Forward receipts to FridgeFit's address, by hand or automatically. Works with Gmail and any email." }) : "",
     OUTLOOK.configured ? sourceCard({ key: "outlook", icon: "📬", onclick: "openOutlook()",
       title: { first: "Connect Outlook", again: "Scan Outlook again" },
       hint: "Outlook or Hotmail. Finds grocery receipts from the last 3 weeks. Read-only." }) : "",

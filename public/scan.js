@@ -701,7 +701,7 @@ function gmailRequestCard() {
   <button class="option-card ${requested ? "is-done" : ""}" onclick="${requested ? "toast('Your request is in. Gmail appears here once it’s approved.')" : "go('gmailRequest')"}">
     <span class="option-icon">📧</span>
     <span><b>${requested ? "Gmail access requested" : "Scan Gmail (beta)"}</b>
-      <small>${requested ? `For ${escapeHtml(r.gmailAddress)}. Until it's on, paste receipt emails instead.` : "Read-only, grocery receipts only. Ask to join the small beta."}</small></span>
+      <small>${requested ? `For ${escapeHtml(r.gmailAddress)}. Until then, forward receipts instead.` : (typeof FORWARD !== "undefined" && FORWARD.available ? "Small beta. Forwarding from Gmail works now, no approval." : "Read-only, grocery receipts only. Ask to join the small beta.")}</small></span>
     <span class="badge light">${requested ? "Pending" : "Beta"}</span>
   </button>`;
 }
@@ -721,6 +721,9 @@ screens.gmailRequest = () => {
     ${s.error ? `<p class="error-text">${escapeHtml(s.error)}</p>` : ""}
     <button class="btn primary block" onclick="sendGmailRequest()" ${s.busy ? "disabled" : ""}>${s.busy ? "Sending…" : "Request access"}</button>
     <p class="small-text muted">It usually takes a day or two. Until then, paste receipt emails or snap a receipt.</p>
+    ${typeof FORWARD !== "undefined" && FORWARD.available ? `
+      <div class="note-card">⚡ <b>Don't want to wait?</b> Set Gmail to forward your grocery receipts to FridgeFit automatically. It takes 2 minutes and needs no approval.
+        <button class="btn ghost block" onclick="openForward(true)">Forward from Gmail instead</button></div>` : ""}
     <button class="link" onclick="go('addGroceries')">Back</button>`;
 };
 

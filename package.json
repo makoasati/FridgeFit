@@ -9,7 +9,8 @@
     "migrate": "node scripts/migrate.js",
     "test": "node --test \"test/**/*.test.js\"",
     "import-recipes": "node scripts/import-mealdb.js",
-    "build-shelf-life": "node scripts/build-foodkeeper.js"
+    "build-shelf-life": "node scripts/build-foodkeeper.js",
+    "check-setup": "node scripts/check-setup.js"
   },
   "engines": {
     "node": ">=20"
