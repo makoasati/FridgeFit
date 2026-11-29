@@ -18,7 +18,7 @@ screens.help = () => {
 
     ${step("1. Tell us your tastes", `
       <ol>
-        <li>Pick cuisines you like, foods you don't, any <b>allergies</b>, your cooking skill, how much time you have and your budget.</li>
+        <li>Pick cuisines you like, foods you don't, any <b>allergies</b> and <b>dietary needs</b> (vegetarian, vegan, halal, kosher, gluten-free and more), your cooking skill, how much time you have, your budget, and US or metric measurements.</li>
         <li>Answer Yes or No to a few example dishes. This gives FridgeFit a starting picture of your taste.</li>
         <li>Change any of it later: account (👤) → <b>Tastes and allergies</b>. Recipes with your allergens are never suggested.</li>
       </ol>`)}

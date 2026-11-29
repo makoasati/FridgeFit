@@ -171,6 +171,8 @@
   }
 
   /* ----------------------------- allergens ----------------------------- */
+  // Naturally gluten-free foods whose names look like wheat ones ("rice flour", "buckwheat", "corn tortillas")
+  const GLUTEN_FREE = /\b(gluten[- ]free|rice (flour|noodles?|paper)|corn ?(flour|starch|tortillas?)|cornflour|cornstarch|maize|polenta|chickpea flour|gram flour|besan|cassava|tapioca|potato (flour|starch)|almond (flour|meal)|coconut flour|buckwheat|sorghum|teff|millet|arrowroot|breadfruit)\b/i;
   // Conservative on purpose: a false "contains dairy" costs a recipe; a missed one can hurt someone.
   const ALLERGY_RULES = {
     Celery: { words: /celery|celeriac/i },
@@ -179,7 +181,7 @@
     Dairy: { tags: ["Dairy"], words: /(?<!coconut |oat |almond |soy |rice )milk|cheese|feta|parmesan|parmigiano|pecorino|mozzarella|cheddar|ricotta|mascarpone|halloumi|paneer|gruy[eè]re|brie|camembert|gouda|yog(h)?urt|(?<!peanut |nut |almond |cashew |apple |shea )butter(?!nut)|buttermilk|cream(?! of tartar)|cr[eè]me|ghee|custard|whey|casein|lactose|ice cream|brioche|pesto|bechamel|béchamel/i },
     Eggs: { tags: ["Eggs"], words: /\beggs?\b(?! ?plants?)|egg (yolk|white)|mayonnaise|\bmayo\b|aioli|meringue|custard|brioche|egg noodles|hollandaise|b[eé]arnaise/i },
     Fish: { tags: ["Fish"], words: /\bfish\b|fish sauce|salmon|tuna|\bcod\b|haddock|pollock|hake|anchov|sardine|mackerel|tilapia|trout|sea bass|halibut|worcestershire|caesar|nam pla|bonito|dashi/i },
-    Gluten: { tags: ["Gluten"], words: /flour(?! tortilla)|bread|breadcrumb|panko|pasta|noodle|spaghetti|penne|fusilli|linguine|tagliatelle|macaroni|lasagn|orzo|couscous|bulgur|pita|naan|wheat|barley|rye|spelt|semolina|seitan|soy sauce|teriyaki|hoisin|pastry|pie crust|biscuit|cracker|cake|beer|ale|stout|malt|tortilla|wrap|bun|brioche|crouton|udon|ramen|gnocchi|dumpling/i },
+    Gluten: { tags: ["Gluten"], safe: GLUTEN_FREE, words: /flour(?! tortilla)|\bbread(?!fruit)|breadcrumb|panko|pasta|noodle|spaghetti|penne|fusilli|linguine|tagliatelle|macaroni|lasagn|orzo|couscous|bulgur|pita|naan|wheat|barley|\brye\b|spelt|semolina|seitan|soy sauce|teriyaki|hoisin|pastry|pie crust|biscuit|cracker|cake|\bbeer|\bale\b|\bstout\b|\bmalt|tortilla|\bwraps?\b|\bbuns?\b|brioche|crouton|udon|ramen|gnocchi|dumpling/i },
     Mustard: { words: /mustard/i },
     Peanuts: { tags: ["Peanuts"], words: /peanut|groundnut|satay/i },
     Sesame: { tags: ["Sesame"], words: /sesame|tahini|hummus|houmous|za'?atar|halva/i },
@@ -187,7 +189,7 @@
     Soy: { tags: ["Soy"], words: /\bsoy|soya|tofu|edamame|miso|tempeh|teriyaki|hoisin/i },
     Sulfites: { words: /wine|vinegar|dried fruit|raisin|sultana|dried apricot|prune|cider|sherry|port\b/i },
     "Tree nuts": { tags: ["Tree nuts"], words: /almond|cashew|walnut|pecan|pistachio|hazelnut|macadamia|brazil nut|pine nut|pesto|praline|marzipan|frangipane|nutella|\bnuts?\b(?!meg)/i },
-    Wheat: { tags: ["Gluten"], words: /flour(?! tortilla)|bread|breadcrumb|panko|pasta|noodle|spaghetti|penne|fusilli|linguine|tagliatelle|macaroni|lasagn|orzo|couscous|bulgur|pita|naan|wheat|semolina|seitan|soy sauce|teriyaki|hoisin|pastry|biscuit|cracker|cake|tortilla|wrap|bun|brioche|crouton|udon|gnocchi|dumpling/i },
+    Wheat: { tags: ["Gluten"], safe: GLUTEN_FREE, words: /flour(?! tortilla)|\bbread(?!fruit)|breadcrumb|panko|pasta|noodle|spaghetti|penne|fusilli|linguine|tagliatelle|macaroni|lasagn|orzo|couscous|bulgur|pita|naan|wheat|semolina|seitan|soy sauce|teriyaki|hoisin|pastry|biscuit|cracker|cake|tortilla|\bwraps?\b|\bbuns?\b|brioche|crouton|udon|gnocchi|dumpling/i },
   };
 
   function allergensFor(name) {
@@ -220,7 +222,8 @@
     if (!allergy || /^No allergies$/i.test(allergy)) return false;
     const rule = allergyRule(allergy);
     return (ingredients || []).some((i) =>
-      (rule.tags || []).some((t) => (i.allergens || []).includes(t)) || (rule.words && rule.words.test(i.name || "")));
+      (rule.tags || []).some((t) => (i.allergens || []).includes(t))
+      || (rule.words && rule.words.test(i.name || "") && !(rule.safe && rule.safe.test(i.name || ""))));
   }
 
   // The most common ones, for the search dropdowns in the quiz (people can still type anything)
@@ -291,6 +294,59 @@
     return { minDays: Number.isFinite(minDays) ? Math.min(minDays, max) : minDays, maxDays: max, learned: true };
   }
 
-  const api = { adjustShelfLife, termRegex, dislikeHits, COMMON_ALLERGIES, COMMON_DISLIKES, standardName, sameFood, sameStandard, isPantryStaple, allergensFor, allergyHits, dislikesFor, isHighRisk, ALLERGY_RULES, DISLIKE_RULES };
+  /* ----------------------------- dietary needs ----------------------------- */
+  // Checked on every ingredient and the recipe name, plus the recipe's category, so a recipe that's
+  // labelled wrong (or not at all) still can't slip through. Conservative: when in doubt, it's out.
+  const MEAT = /\b(chicken|beef|steak|pork|lamb|mutton|goat|veal|venison|rabbit|duck(?! sauce)|goose|turkey|quail|pheasant|bacon|ham|gammon|sausages?|chorizo|pancetta|prosciutto|salami|pepperoni|bresaola|mince|minced meat|meatballs?|burgers?|oxtail|brisket|liver|kidneys?(?! beans?)|black pudding|haggis|gelatine?|marshmallows?|lard|suet(?! \(?veg)|dripping|bone broth|(chicken|beef|lamb|pork|ham|meat|bone) (stock|broth|bouillon|cubes?|gravy)|(?<!(vegetable|veg|vegan|vegetarian|mushroom|miso) )(stock cubes?|bouillon|gravy)|oyster sauce|nduja|biltong|jerky)\b/i;
+  const FISH = /\b(fish|salmon|tuna|cod|haddock|hake|pollock|tilapia|sea ?bass|bream|trout|mackerel|sardines?|anchov(y|ies)|herring|kipper|monkfish|halibut|plaice|sole|swordfish|caviar|roe|prawns?|shrimps?|crab|lobster|crayfish|langoustines?|mussels?|clams?|oysters?(?! mushrooms?)|scallops?|squid|calamari|octopus|cockles|whelks|fish sauce|worcestershire|bonito|dashi|nam pla)\b/i;
+  const SHELLFISH = /\b(prawns?|shrimps?|crab|lobster|crayfish|langoustines?|mussels?|clams?|oysters?|scallops?|squid|calamari|octopus|cockles|whelks|oyster sauce)\b/i;
+  const PORK = /\b(pork|bacon|ham|gammon|sausages?|chorizo|pancetta|prosciutto|salami|pepperoni|nduja|lard|gelatine?|black pudding)\b/i;
+  const BEEF = /\b(beef|steak|veal|mince|minced meat|oxtail|brisket|bresaola|corned|biltong|beef (stock|broth|gravy))\b/i;
+  const ALCOHOL = /\b(wine(?! vinegar)|beer|ale\b|lager|stout|cider(?! vinegar)|rum|brandy|cognac|vodka|whisk(e)?y|bourbon|scotch(?! bonnet| egg)|gin\b|tequila|sherry(?! vinegar)|port\b(?! ?salut)|vermouth|marsala|madeira|liqueur|amaretto|kirsch|cointreau|grand marnier|baileys|kahlua|champagne|prosecco|sake|mirin|shaoxing|calvados|armagnac|schnapps|limoncello|absinthe)\b/i;
+  const HONEY = /\bhoney\b/i;
+  const CARBS = /\b(pasta|spaghetti|penne|fusilli|linguine|tagliatelle|macaroni|lasagne|noodles|rice|bread|baguette|ciabatta|buns?|rolls?|tortillas?|pitta|pita|naan|flour|potato(es)?|sugar|couscous|bulgur|quinoa|oats|porridge|cereal|crackers|biscuits?|cake|pastry|pizza)\b/i;
+  const MEAT_CATEGORIES = ["Beef", "Pork", "Lamb", "Chicken", "Goat", "Seafood"];
+
+  const DIETS = {
+    Vegetarian: { blocks: (n) => MEAT.test(n) || FISH.test(n), categories: MEAT_CATEGORIES },
+    Vegan: { blocks: (n) => MEAT.test(n) || FISH.test(n) || HONEY.test(n) || allergyHits("Dairy", [{ name: n }]) || allergyHits("Eggs", [{ name: n }]), categories: MEAT_CATEGORIES },
+    Pescatarian: { blocks: (n) => MEAT.test(n), categories: ["Beef", "Pork", "Lamb", "Chicken", "Goat"] },
+    Halal: { blocks: (n) => PORK.test(n) || ALCOHOL.test(n), categories: ["Pork"], note: "Recipes have no pork or alcohol. Choose halal-certified meat when you shop." },
+    Kosher: { blocks: (n) => PORK.test(n) || SHELLFISH.test(n), categories: ["Pork"], mixing: true, note: "Recipes have no pork or shellfish and don't mix meat with dairy. Choose kosher-certified ingredients when you shop." },
+    "No pork": { blocks: (n) => PORK.test(n), categories: ["Pork"] },
+    "No beef": { blocks: (n) => BEEF.test(n), categories: ["Beef"] },
+    "No alcohol": { blocks: (n) => ALCOHOL.test(n) },
+    "Gluten-free": { blocks: (n) => allergyHits("Gluten", [{ name: n }]) || allergyHits("Wheat", [{ name: n }]) },
+    "Dairy-free": { blocks: (n) => allergyHits("Dairy", [{ name: n }]) },
+    "Low-carb": { soft: (n) => CARBS.test(n) },     // a preference: fewer carb-heavy recipes, not a ban
+  };
+  const DIET_OPTIONS = Object.keys(DIETS);
+
+  // Does this recipe break the diet? (ingredients: [{ name, allergens }], plus the recipe's name and category)
+  function dietBlocks(diet, recipe) {
+    const rule = DIETS[diet];
+    if (!rule || rule.soft) return false;
+    if ((rule.categories || []).includes(recipe.category)) return true;
+    const names = [...(recipe.ingredients || []).map((i) => i.name || ""), recipe.name || ""];
+    if (names.some((n) => rule.blocks(n))) return true;
+    if (rule.mixing) {                                                      // kosher: no meat with dairy
+      const meat = names.some((n) => MEAT.test(n)) || ["Beef", "Lamb", "Chicken", "Goat"].includes(recipe.category);
+      if (meat && names.some((n) => allergyHits("Dairy", [{ name: n }]))) return true;
+    }
+    return false;
+  }
+  // Is one food (a swap, a shopping item) off-limits for the diet?
+  function dietBlocksFood(diet, name) {
+    const rule = DIETS[diet];
+    return !!(rule && !rule.soft && rule.blocks(String(name || "")));
+  }
+  // How carb-heavy a recipe is, for the low-carb preference (0 to 1)
+  function carbShare(recipe) {
+    const ings = recipe.ingredients || [];
+    return ings.length ? ings.filter((i) => CARBS.test(i.name || "")).length / ings.length : 0;
+  }
+  const dietNote = (diet) => (DIETS[diet] && DIETS[diet].note) || "";
+
+  const api = { DIET_OPTIONS, dietBlocks, dietBlocksFood, carbShare, dietNote, adjustShelfLife, termRegex, dislikeHits, COMMON_ALLERGIES, COMMON_DISLIKES, standardName, sameFood, sameStandard, isPantryStaple, allergensFor, allergyHits, dislikesFor, isHighRisk, ALLERGY_RULES, DISLIKE_RULES };
   (typeof window !== "undefined" ? window : globalThis).FFFood = api;
 })();

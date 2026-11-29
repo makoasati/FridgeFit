@@ -18,7 +18,7 @@ const state = {
   screen: "loading",         // account.js moves on once it knows who is signed in
   shopping: [],              // the shopping list (shopping.js), saved with the account
   setupDone: false,          // saved with the profile; true once the first grocery list is confirmed
-  prefs: { cuisines: [], dislikes: [], allergies: [], skill: null, time: null, budget: null, custom: { cuisines: [], allergies: [] } },
+  prefs: { cuisines: [], dislikes: [], allergies: [], diets: [], skill: null, time: null, budget: null, custom: { cuisines: [], allergies: [] } },
   tasteAnswers: {},          // example recipe id -> "yes" | "no"
   quizError: false,
   receiptStage: "preview",   // preview → scanning → scanned
@@ -157,6 +157,7 @@ const AI = {
     if (state.prefs.allergies.some((a) => allergyHits(a, recipe.ingredients))) return false;
     if ((recipe.dislikeTags || []).some((d) => state.prefs.dislikes.includes(d))) return false;
     if (state.prefs.dislikes.some((d) => FFFood.dislikeHits(d, [...recipe.ingredients, { name: recipe.name }]))) return false;
+    if ((state.prefs.diets || []).some((d) => FFFood.dietBlocks(d, recipe))) return false;
     return true;
   },
 
@@ -228,7 +229,7 @@ const AI = {
     if (!RECIPES[recipeId]) {
       const all = SIM.swaps[ingKey] || [{ name: "Leave it out", invId: null, allergens: [], note: "Skip it" }];
       const blocked = (o) => state.prefs.allergies.some((a) => allergyHits(a, [o])) ||
-        state.prefs.dislikes.some((d) => FFFood.dislikeHits(d, [o]));
+        state.prefs.dislikes.some((d) => FFFood.dislikeHits(d, [o])) || (state.prefs.diets || []).some((d) => FFFood.dietBlocksFood(d, o.name));
       return { allowed: all.filter((o) => !blocked(o)), hidden: all.filter(blocked) };
     }
     const cached = (state.swapCache || {})[`${recipeId}|${ingKey}`];
@@ -619,6 +620,12 @@ screens.quizPrefs = () => {
       <h4>Allergies <span class="optional">Optional</span></h4>
       <p class="hint">Recipes, swaps, and substitutions will never include these. Leave it empty if you have none.</p>
       ${tagPicker("allergies", "Start typing, for example peanuts")}
+    </div>
+    <div class="quiz-block" id="dietBlock">
+      <h4>Dietary needs <span class="optional">Optional</span></h4>
+      <p class="hint">Recipes and swaps always follow these. Pick any that apply, or none.</p>
+      <div class="chips">${FFFood.DIET_OPTIONS.map((d) => chip(d === "Low-carb" ? "Low-carb (preference)" : d, (p.diets || []).includes(d), `toggleDiet('${d}')`)).join("")}</div>
+      ${(p.diets || []).map((d) => FFFood.dietNote(d)).filter(Boolean).map((n) => `<p class="hint">${escapeHtml(n)}</p>`).join("")}
     </div>
     <div class="quiz-block"><h4>Cooking skill</h4><div class="chips one-line">${single("skill", q.skills, "no-check")}</div></div>
     <div class="quiz-block"><h4>Time on weeknights</h4><div class="chips">${single("time", q.times)}</div></div>
@@ -1409,6 +1416,14 @@ function removeTag(field, value) {
   if (input) input.focus();
 }
 
+// Dietary needs: vegan includes vegetarian, so picking one doesn't need the other
+function toggleDiet(d) {
+  const list = state.prefs.diets || [];
+  state.prefs.diets = list.includes(d) ? list.filter((x) => x !== d) : [...list, d];
+  log("Setup", `Dietary needs: ${state.prefs.diets.join(", ") || "none"}`);
+  render();
+}
+
 function finishPrefs() {
   const p = state.prefs;
   // Allergies and dislikes are optional: none means none
@@ -1572,7 +1587,7 @@ function rankContext(extraExclude = []) {
   return {
     inventory: state.inventory.filter((i) => inventoryItem(i.id))
       .map((i) => ({ id: i.id, name: i.name, canonical: i.canonical || null, urgency: i.urgency, highRisk: !!i.highRisk })),
-    prefs: { cuisines: p.cuisines, dislikes: p.dislikes, allergies: p.allergies, skill: p.skill, time: p.time },
+    prefs: { cuisines: p.cuisines, dislikes: p.dislikes, allergies: p.allergies, diets: p.diets || [], skill: p.skill, time: p.time },
     tasteAnswers: SIM.exampleRecipes.filter((r) => state.tasteAnswers[r.id])
       .map((r) => ({ dish: r.name, cuisine: r.cuisine, answer: state.tasteAnswers[r.id] })),
     minutesTonight: minutesTonight(),
@@ -1608,7 +1623,7 @@ async function realTonight() {
   const p = state.prefs;
   const data = await recipeRequest(real ? "/api/tonight" : "/api/recipes/shortlist", real ? {
     tonight: { day: todayName(), minutesAvailable: minutesTonight() },
-    preferences: { cuisines: p.cuisines, dislikes: p.dislikes, allergies: p.allergies, skill: p.skill, weeknightTime: p.time, budget: p.budget },
+    preferences: { cuisines: p.cuisines, dislikes: p.dislikes, allergies: p.allergies, diets: p.diets || [], skill: p.skill, weeknightTime: p.time, budget: p.budget },
     perishables: state.inventory.filter((i) => inventoryItem(i.id) && !i.pantryItem).map((i) => ({ name: i.name, amount: i.qty, freshness: i.freshness, urgency: i.urgency })),
     recentRatings: state.recentRatings || [],
   } : {});

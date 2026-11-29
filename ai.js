@@ -70,7 +70,7 @@ export const TONIGHT_PROMPT = `You pick tonight's dinner recipes inside FridgeFi
 You get the user's perishables (with estimated freshness), their quiz answers, the example dishes they said Yes or No to, how they rated recent meals (if any), and a shortlist of recipes already filtered for their allergies and ranked by how well they use what's in the kitchen. Each recipe lists which of the user's perishables it uses, what the user would still need to buy, its category (a dessert or side isn't dinner on its own) and its allergens.
 
 Choose exactly 3 different recipes from the catalog, best first, and return them by calling the suggest_recipes tool. How to choose:
-- Never choose a recipe that contains one of the user's allergies or a disliked ingredient.
+- Never choose a recipe that contains one of the user's allergies or a disliked ingredient, or that breaks their dietary needs (preferences.diets, for example vegetarian or halal). Low-carb is a preference: lean away from pasta, rice, bread and potatoes.
 - Prefer recipes that use the perishables closest to going bad (urgency: urgent, then soon, then week, then long).
 - Prefer recipes the user can make with what they have. A recipe that needs something they would have to buy should rank lower.
 - Respect the time they have tonight and their cooking skill.
@@ -376,7 +376,7 @@ export const SWAP_PROMPT = `You suggest ingredient swaps inside FridgeFit, a coo
 You get one ingredient from a recipe, the rest of the recipe, the food the person has at home, and their allergies and dislikes. Suggest up to 4 practical substitutes, best first, with the swap_options tool:
 - Prefer something they already have at home (set usesHomeItem to its exact name from the list), then common pantry staples (set pantry true), then something easy to buy.
 - Each substitute should work in this recipe. Keep the note to a few words on how to use it, for example "same amount" or "use half, it's stronger".
-- Never suggest anything containing their allergies or dislikes.
+- Never suggest anything containing their allergies or dislikes, or anything their diets rule out (for example meat for a vegetarian, pork or alcohol for halal).
 - If the dish works fine without it, include "Leave it out" as an option.
 - No exclamation marks.`;
 

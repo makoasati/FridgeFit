@@ -130,3 +130,32 @@ test("typed-in allergies and dislikes match singular and plural, with aliases fo
   assert.equal(has(F.dislikeHits, "Mushrooms", "shiitake"), true);
   assert.ok(F.COMMON_ALLERGIES.includes("Peanuts") && F.COMMON_DISLIKES.includes("Mushrooms"));
 });
+
+test("dietary needs: each diet keeps out what it should, from ingredients, the name and the category", () => {
+  const F = globalThis.FFFood;
+  const r = (name, ingredients, category = "Miscellaneous") => ({ name, category, ingredients: ingredients.map((n) => ({ name: n })) });
+  const veggieChili = r("Bean chili", ["kidney beans", "vegetable stock cube", "oyster mushrooms", "scotch bonnet"]);
+  const carbonara = r("Carbonara", ["spaghetti", "pancetta", "eggs", "parmesan"], "Pasta");
+  const beefStew = r("Beef stew", ["beef", "red wine", "carrots"], "Beef");
+  const prawnRice = r("Prawn fried rice", ["prawns", "rice", "soy sauce"], "Seafood");
+  const creamyChicken = r("Creamy chicken", ["chicken thighs", "double cream"], "Chicken");
+  assert.equal(F.dietBlocks("Vegetarian", veggieChili), false, "kidney beans, veg stock and oyster mushrooms are vegetarian");
+  assert.equal(F.dietBlocks("Vegetarian", carbonara), true);
+  assert.equal(F.dietBlocks("Vegan", r("Toast", ["bread", "butter"])), true);
+  assert.equal(F.dietBlocks("Pescatarian", prawnRice), false);
+  assert.equal(F.dietBlocks("Pescatarian", beefStew), true);
+  assert.equal(F.dietBlocks("Halal", beefStew), true, "red wine");
+  assert.equal(F.dietBlocks("Halal", veggieChili), false, "scotch bonnet is a pepper");
+  assert.equal(F.dietBlocks("Halal", r("Salad", ["lettuce", "red wine vinegar"])), false, "wine vinegar is fine");
+  assert.equal(F.dietBlocks("Kosher", prawnRice), true, "shellfish");
+  assert.equal(F.dietBlocks("Kosher", creamyChicken), true, "meat with dairy");
+  assert.equal(F.dietBlocks("No pork", carbonara), true);
+  assert.equal(F.dietBlocks("No beef", beefStew), true);
+  assert.equal(F.dietBlocks("Gluten-free", carbonara), true);
+  assert.equal(F.dietBlocks("Gluten-free", r("Kale and rice", ["kale", "rice flour", "buckwheat"])), false);
+  assert.equal(F.dietBlocks("Dairy-free", creamyChicken), true);
+  assert.equal(F.dietBlocks("Low-carb", carbonara), false, "low-carb is a preference, not a ban");
+  assert.ok(F.carbShare(carbonara) > 0);
+  assert.equal(F.dietBlocksFood("Vegetarian", "chicken stock cube"), true);
+  assert.equal(F.dietBlocksFood("Vegan", "oat milk"), false);
+});
