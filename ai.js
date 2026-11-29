@@ -355,8 +355,8 @@ export async function enrichRecipes(recipes, config) {
     output_config: { effort: config.importEffort || "low" },
     system: ENRICH_PROMPT,
     tools: [enrichTool],
-    tool_choice: { type: "tool", name: "enrich_recipes" },
-    messages: [{ role: "user", content: `Tidy these ${input.length} recipes:\n\n${JSON.stringify(input, null, 1)}` }],
+    tool_choice: { type: "auto" },      // current models reject a forced tool; the strict tool + instruction keep it reliable
+    messages: [{ role: "user", content: `Tidy these ${input.length} recipes and return them with the enrich_recipes tool:\n\n${JSON.stringify(input, null, 1)}` }],
   };
   const result = await callWithTool(request, "enrich_recipes", config);
   const ids = new Set(recipes.map((r) => r.id));
@@ -408,12 +408,12 @@ const swapTool = {
 export async function suggestSwaps(input, config) {
   const request = {
     model: config.swapModel || config.model,
-    max_tokens: 4000,
+    max_tokens: config.maxTokens ?? 16000,
     output_config: { effort: config.swapEffort || "low" },
     system: SWAP_PROMPT,
     tools: [swapTool],
-    tool_choice: { type: "tool", name: "swap_options" },
-    messages: [{ role: "user", content: `Suggest swaps:\n\n${JSON.stringify(input, null, 1)}` }],
+    tool_choice: { type: "auto" },      // current models reject a forced tool; the strict tool + instruction keep it reliable
+    messages: [{ role: "user", content: `Suggest swaps and return them with the swap_options tool:\n\n${JSON.stringify(input, null, 1)}` }],
   };
   const result = await callWithTool(request, "swap_options", config);
   result.options = (result.toolInput.options || []).slice(0, 4);
