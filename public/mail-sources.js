@@ -1,5 +1,5 @@
 /*
- * FridgeFit — two more ways to bring in receipt emails (loaded after scan.js)
+ * FridgeFit: two more ways to bring in receipt emails (loaded after scan.js)
  *   1. Forwarding inbox: forward receipts to FridgeFit's own address. Works with any email provider, and
  *      people only share the receipts they send. Each email goes to whoever forwarded it, from an address
  *      they've proven is theirs (their sign-in email counts automatically).
@@ -50,7 +50,7 @@ screens.forward = () => {
     ${s.error ? `<div class="notice warn">${escapeHtml(s.error)}</div>` : ""}
     ${s.notice ? `<div class="notice ok">${escapeHtml(s.notice)}</div>` : ""}
     ${reading
-      ? `<div class="loading-card"><div class="spinner"></div><span>Checking for receipts you forwarded…</span></div>`
+      ? `<div class="loading-card"><div class="spinner"></div><span>Checking for receipts you forwarded...</span></div>`
       : `<button class="btn primary block" onclick="scanForward()">Check for forwarded receipts</button>`}
 
     <h3 class="section-label">Forward from these addresses</h3>
@@ -170,7 +170,7 @@ screens.outlook = () => {
     : `
       <div class="notice ok">Connected as ${escapeHtml(o.email || "your Outlook account")}</div>
       ${s.stage === "reading"
-        ? `<div class="loading-card"><div class="spinner"></div><span>Looking for grocery receipts and reading them…</span></div>`
+        ? `<div class="loading-card"><div class="spinner"></div><span>Looking for grocery receipts and reading them...</span></div>`
         : `<button class="btn primary block" onclick="scanOutlook()">Find my grocery receipts</button>`}
       <button class="link" onclick="disconnectOutlook()">Disconnect Outlook</button>`;
   return `

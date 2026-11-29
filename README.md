@@ -12,7 +12,7 @@ FridgeFit started as a prototype for 43120 Building an AI Company at Chicago Boo
 | Standard names for food, allergens, pantry staples | **Code**: `public/lib/food.js`, shared by browser, server and import |
 | Freshness ranges | AI estimate from the purchase date, replaced by **USDA FoodKeeper** data once built; rounded down for meat, fish, dairy and eggs |
 | Recipes | **TheMealDB** catalog (791 recipes), imported into our database with steps, times, allergens and tags |
-| Shortlist for tonight (what's going off, time, skill, taste, ratings, allergies) | **Code**: `lib/rank.js`, about 10–30 ms over the whole catalog |
+| Shortlist for tonight (what's going off, time, skill, taste, ratings, allergies) | **Code**: `lib/rank.js`, about 10-30 ms over the whole catalog |
 | Choosing tonight's 3 and writing the reasons | **AI**, from the shortlist; its picks are re-checked in code |
 | Search, "Show similar", "Not quite right?" replacements | **Code**, over the whole catalog |
 | Ingredient swaps | **AI**, then filtered in code for allergies and dislikes |

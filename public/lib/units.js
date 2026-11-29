@@ -125,7 +125,7 @@
     const info = a.unit && UNITS[a.unit];
     if (info && info.sys !== "both" && info.sys !== system) {
       const one = (q) => formatBase(q * info.to, info.dim, system);
-      const amount = a.qtyMax ? `${one(a.qty).replace(/ \S+$/, "")}–${one(a.qtyMax)}` : one(a.qty);
+      const amount = a.qtyMax ? `${one(a.qty).replace(/ \S+$/, "")}-${one(a.qtyMax)}` : one(a.qty);
       return a.rest ? `${amount} ${replaceMeasures(a.rest, system)}` : amount;   // "2kg cut into 3cm cubes"
     }
     // The measure isn't at the start ("2 x 400g tins", "3 rashers (100g)", "1/2-inch cubes"): convert it in place
@@ -140,7 +140,7 @@
       if (!info || info.sys === "both" || info.sys === system || !Number.isFinite(q)) return m;
       const qb = b != null ? toNumber(b) : NaN;
       return Number.isFinite(qb)
-        ? `${formatBase(q * info.to, info.dim, system).replace(/ \S+$/, "")}–${formatBase(qb * info.to, info.dim, system)}`
+        ? `${formatBase(q * info.to, info.dim, system).replace(/ \S+$/, "")}-${formatBase(qb * info.to, info.dim, system)}`
         : formatBase(q * info.to, info.dim, system);
     });
   }
@@ -149,7 +149,7 @@
   const cToF = (c) => Math.round((c * 9) / 5 + 32);
   const fToC = (f) => Math.round(((f - 32) * 5) / 9);
   const niceTemp = (t) => Math.round(t / 5) * 5;
-  const ovenF = (f) => (f >= 250 ? Math.round(f / 25) * 25 : niceTemp(f));   // US ovens: 325, 350, 375…
+  const ovenF = (f) => (f >= 250 ? Math.round(f / 25) * 25 : niceTemp(f));   // US ovens: 325, 350, 375...
   const TEMP_RE = /(\d{2,3})\s?(?:°|º|degrees?|deg\.?)?\s?(C|F|celsius|fahrenheit)\b(?![a-z])/gi;
   // "400g", "1/2 cup", "8-ounce", "1/2-inch", "2 L"
   const TEXT_AMOUNT_RE = new RegExp(`(${NUM})(?:\\s?(?:-|–|to)\\s?(${NUM}))?\\s?-?\\s?(kg|g|grams?|ml|millilit(?:re|er)s?|l|lit(?:re|er)s?|cm|mm|oz|ounces?|lbs?|pounds?|cups?|inch(?:es)?|in\\.)(?![a-zA-Z])`, "gi");
@@ -197,7 +197,7 @@
       const q = toNumber(a);
       if (!Number.isFinite(q)) return m;
       const conv = b && Number.isFinite(toNumber(b))
-        ? `${formatBase(q * info.to, info.dim, system).replace(/ \S+$/, "")}–${formatBase(toNumber(b) * info.to, info.dim, system)}`
+        ? `${formatBase(q * info.to, info.dim, system).replace(/ \S+$/, "")}-${formatBase(toNumber(b) * info.to, info.dim, system)}`
         : formatBase(q * info.to, info.dim, system);
       return `${m} (${conv})`;
     });

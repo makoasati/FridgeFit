@@ -1,12 +1,12 @@
 /*
- * FridgeFit — shared food rules, used by the browser, the server and the recipe import.
+ * FridgeFit: shared food rules, used by the browser, the server and the recipe import.
  *
  *   standardName(name)      "Organic Baby Spinach 5oz" → "spinach"; "Chicken Thighs" → "chicken"
  *   sameFood(a, b)          do two names mean the same food for recipe matching?
- *   isPantryStaple(name)    salt, oil, flour, spices… assumed on hand, never "to buy"
- *   allergensFor(name)      ["Dairy", "Gluten", …] by the rules below (conservative on purpose)
+ *   isPantryStaple(name)    salt, oil, flour, spices... assumed on hand, never "to buy"
+ *   allergensFor(name)      ["Dairy", "Gluten", ...] by the rules below (conservative on purpose)
  *   allergyHits(allergy, ingredients)   does any ingredient trigger this allergy?
- *   dislikesFor(name)       ["Mushrooms", …] matching the quiz's dislike options
+ *   dislikesFor(name)       ["Mushrooms", ...] matching the quiz's dislike options
  *
  * Written as a plain script: in the browser it sets window.FFFood; on the server,
  * `await import("../public/lib/food.js")` runs it and the same object is on globalThis.FFFood.

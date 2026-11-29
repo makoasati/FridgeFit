@@ -68,13 +68,13 @@ screens.pasteReceipt = () => {
   return `
     ${setupProgress(4)}
     <h2>Paste a receipt</h2>
-    <p class="muted">Open an order confirmation, e-receipt or order page (Instacart, Walmart, Whole Foods, Amazon Fresh…), select all, copy, and paste it here. We'll pick out the perishables.</p>
+    <p class="muted">Open an order confirmation, e-receipt or order page (Instacart, Walmart, Whole Foods, Amazon Fresh and more), select all, copy, and paste it here. We'll pick out the perishables.</p>
     ${s.error ? `<div class="notice warn">${escapeHtml(s.error)}</div>` : ""}
     <textarea id="pasteBox" class="paste-box" rows="10" placeholder="Paste the email here" ${reading ? "disabled" : ""}
       oninput="state.scan.text = this.value">${escapeHtml(s.text || "")}</textarea>
     <p class="small-text muted">Only the text you paste is read. It isn't stored.</p>
     ${reading
-      ? `<div class="loading-card"><div class="spinner"></div><span>Reading your receipt…</span></div>`
+      ? `<div class="loading-card"><div class="spinner"></div><span>Reading your receipt...</span></div>`
       : `<button class="btn primary block" onclick="readPastedReceipt()">Find my groceries</button>`}
     ${reading ? "" : `<button class="link" onclick="snapReceipt()">Use a photo or screenshot instead</button>${backLink()}`}`;
 };
@@ -186,14 +186,14 @@ const backLink = () => state.inventory.length
 
 screens.receiptPhoto = () => photoScreen({
   title: "Add a receipt",
-  intro: "Take a photo of a paper receipt, or upload a screenshot of an order email or app (Instacart, Walmart, Amazon Fresh…). We'll read every line and keep the perishables. If a line is too abbreviated to tell, we'll ask you.",
+  intro: "Take a photo of a paper receipt, or upload a screenshot of an order email or app (Instacart, Walmart, Amazon Fresh and more). We'll read every line and keep the perishables. If a line is too abbreviated to tell, we'll ask you.",
   notes: [
     ["jar", "Pantry items are saved without an expiry.", "Rice, oil, spices and other shelf-stable food go in your Pantry list, so recipes know you have them."],
     ["hourglass", "Freshness is an estimate.", "We count from the purchase date and show a range, never an exact date."],
   ],
   tips: ["Paper receipt: lay it flat in good light, top to bottom in the frame. A long receipt is fine as one photo.", "Screenshot: include the item list. For a long order, add one screenshot, then \"Add another receipt\" for the rest."],
   findLabel: "Read my receipt",
-  readingText: "Reading your receipt…",
+  readingText: "Reading your receipt...",
   altLink: `<button class="btn ghost block" onclick="pasteReceipt()">${icon("clipboard")}Paste the receipt text instead</button>${backLink()}${BACKEND.mode === "real" ? "" : `<button class="link" onclick="go('receipt')">Try the sample receipt instead</button>`}`,
 });
 
@@ -206,7 +206,7 @@ screens.fridgePhoto = () => photoScreen({
   ],
   tips: ["Open the door wide and use good light.", "Get as many shelves in the frame as you can.", "Labels facing you help.", "Food on the counter or still in its packaging works too."],
   findLabel: "Find my food",
-  readingText: "Looking at your photo…",
+  readingText: "Looking at your photo...",
   altLink: backLink(),
 });
 
@@ -251,7 +251,7 @@ function addReceiptLines(s, lines, where, purchaseDate) {
     if (line.kind === "perishable") s.items.push({ ...line, purchaseDate });
     // Shelf-stable food is kept too (no expiry), so recipes know the person has it
     if (line.kind === "pantry") s.pantry.push({ ...line, purchaseDate });
-    if (line.kind === "unclear") s.questions.push(newQuestion(`q${s.questions.length}`, `“${line.raw}” ${where}`, line.guesses, { guess: { ...line, purchaseDate } }));
+    if (line.kind === "unclear") s.questions.push(newQuestion(`q${s.questions.length}`, `"${line.raw}" ${where}`, line.guesses, { guess: { ...line, purchaseDate } }));
   });
 }
 
@@ -278,7 +278,7 @@ screens.email = () => {
     body = `
       <div class="notice ok">Connected as ${escapeHtml(g.email)}</div>
       ${s.stage === "reading"
-        ? `<div class="loading-card"><div class="spinner"></div><span>Looking for grocery receipts and reading them…</span></div>`
+        ? `<div class="loading-card"><div class="spinner"></div><span>Looking for grocery receipts and reading them...</span></div>`
         : `<button class="btn primary block" onclick="scanGmail()">Find my grocery receipts</button>`}
       <button class="link" onclick="disconnectGmail()">Disconnect Gmail</button>`;
   }
@@ -356,7 +356,7 @@ function questionCard(q, number) {
         <input id="qa-${q.id}" value="${escapeHtml(q.draft)}" placeholder="Type or say what it is" oninput="draftAnswer('${q.id}', this.value)">
         <button class="mic ${state.listening === q.id ? "on" : ""}" onclick="listen('${q.id}')" title="Say what it is" aria-label="Say what it is">${icon("mic")}</button>
       </div>
-      ${state.listening === q.id ? `<p class="small-text listening">Listening… say what it is.</p>` : ""}
+      ${state.listening === q.id ? `<p class="small-text listening">Listening... say what it is.</p>` : ""}
       <span class="small-text muted">When does it need using?</span>
       <div class="chips">${Object.keys(ADD_WHEN).map((k) => chip(ADD_WHEN[k].label, q.when === k, `pickQuestionWhen('${q.id}', '${k}')`)).join("")}</div>
       <div class="row">
@@ -606,7 +606,7 @@ function scanItemsToInventory(items, source) {
   });
 }
 
-/* Shelf-stable food from a receipt (rice, canned tomatoes, minced onion…). Saved as a "Pantry" item with
+/* Shelf-stable food from a receipt (rice, canned tomatoes, minced onion...). Saved as a "Pantry" item with
    no expiry, so recipes can see the person has it. It never shows up in "use soon" or freshness checks. */
 function pantryToInventory(lines, source) {
   const slug = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -807,7 +807,7 @@ screens.gmailRequest = () => {
     <label class="field-label" for="gmailAddress">Which Gmail address should we scan?</label>
     <input id="gmailAddress" class="text-input" type="email" inputmode="email" autocomplete="email" placeholder="you@gmail.com" value="${escapeHtml(s.address || email)}">
     ${s.error ? `<p class="error-text">${escapeHtml(s.error)}</p>` : ""}
-    <button class="btn primary block" onclick="sendGmailRequest()" ${s.busy ? "disabled" : ""}>${s.busy ? "Sending…" : "Request access"}</button>
+    <button class="btn primary block" onclick="sendGmailRequest()" ${s.busy ? "disabled" : ""}>${s.busy ? "Sending..." : "Request access"}</button>
     <p class="small-text muted">It usually takes a day or two. Until then, paste receipt emails or snap a receipt.</p>
     ${typeof FORWARD !== "undefined" && FORWARD.available ? `
       <div class="note-card" style="flex-direction:column"><span><b>Don't want to wait?</b> Set Gmail to forward your grocery receipts to FridgeFit automatically. It takes 2 minutes and needs no approval.</span>

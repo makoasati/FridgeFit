@@ -46,7 +46,7 @@ screens.help = () => {
 
     ${step("3. Check freshness", `
       <ol>
-        <li>Every item gets an estimate like "good for about 3–5 days", counted from when you bought it.</li>
+        <li>Every item gets an estimate like "good for about 3 to 5 days", counted from when you bought it.</li>
         <li>Items near the end of their range move to the top, and FridgeFit asks about risky foods (meat, fish, dairy, leftovers): "Does it still look and smell fresh?"</li>
         <li>Mark items <b>used</b>, <b>went bad</b> or <b>removed</b> in Kitchen. Your answers make future estimates better.</li>
       </ol>
@@ -56,7 +56,7 @@ screens.help = () => {
       <ol>
         <li><b>Today</b> shows 3 recipes for the time of day (breakfast in the morning, lunch at midday, dinner in the evening) that use your food that's going off first, fit your time and skip your allergies.</li>
         <li>Missing something? Tap <b>Swap</b> for a substitute, or <b>Not quite right?</b> to see a different recipe and tell us why.</li>
-        <li>Search any recipe or ingredient, filter with the chips (15 min, Vegetarian…), and save recipes for later.</li>
+        <li>Search any recipe or ingredient, filter with the chips (15 min, Vegetarian and more), and save recipes for later.</li>
         <li>Need to buy something? On a recipe, tap <b>Add missing to shopping list</b>, or type items on the <b>List</b> tab. Tick things off in the store, then tap <b>Put bought items in the Kitchen</b> so FridgeFit can cook with them.</li>
         <li>Tap <b>Done</b> when you've cooked it. The ingredients you used come off your Kitchen list.</li>
       </ol>`)}

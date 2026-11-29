@@ -22,7 +22,7 @@ test("recipe amounts read in both systems; spoons, counts and vague amounts stay
   assert.deepEqual(both("800ml"), ["3⅓ cups", "800ml"]);
   assert.deepEqual(both("1/2 cup"), ["1/2 cup", "120 ml"]);
   assert.deepEqual(both("8 oz"), ["8 oz", "230 g"]);
-  assert.deepEqual(both("200-250g"), ["7–9 oz", "200-250g"]);
+  assert.deepEqual(both("200-250g"), ["7-9 oz", "200-250g"]);
   assert.deepEqual(both("2 x 400g tins"), ["2 x 14 oz tins", "2 x 400g tins"]);
   assert.deepEqual(both("1 cut into 1/2-inch cubes"), ["1 cut into 1/2-inch cubes", "1 cut into 1.5 cm cubes"]);
   for (const same of ["1 tsp", "2-3 tbsp", "6 cloves", "pinch", "2 large", "to taste"]) assert.deepEqual(both(same), [same, same]);
