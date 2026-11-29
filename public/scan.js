@@ -786,7 +786,7 @@ function gmailRequestCard() {
   if (r && r.status === "declined") return "";
   const requested = r && r.status === "requested";
   return `
-  <button class="option-card ${requested ? "is-done" : ""}" onclick="${requested ? "toast('Your request is in. Gmail appears here once it’s approved.')" : "go('gmailRequest')"}">
+  <button class="option-card ${requested ? "is-done" : ""}" onclick="${requested ? "toast('Your request is in. Gmail appears here once it is approved.')" : "go('gmailRequest')"}">
     <span class="option-icon">${icon("mail")}</span>
     <span><b>${requested ? "Gmail access requested" : "Scan Gmail (beta)"}</b>
       <small>${requested ? `For ${escapeHtml(r.gmailAddress)}. Until then, forward receipts instead.` : (typeof FORWARD !== "undefined" && FORWARD.available ? "Small beta. Forwarding from Gmail works now, no approval." : "Read-only, grocery receipts only. Ask to join the small beta.")}</small></span>

@@ -745,3 +745,18 @@ label.btn { cursor: pointer; }
 .cuisine-add { margin-top: 12px; }
 .cuisine-add input { height: 44px; }
 .cuisine-add .btn { min-height: 44px; color: #294838; }
+
+/* Dislikes and allergies (from the onboarding mockup): icon chips with a check when picked,
+   typed-in items as green chips you can remove, an entry box with an Add button */
+.quiz-block.allergy { border-left: 3px solid #a17437; }
+.fchips { display: flex; flex-wrap: wrap; gap: 6px; }
+.fchip { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; max-width: 100%; padding: 5px 9px; border: 1px solid #d8d9d2; border-radius: 8px; background: #fff; color: #202420; font: inherit; font-size: 13px; font-weight: 500; line-height: 1.2; text-align: left; overflow-wrap: anywhere; cursor: pointer; transition: border-color .15s, background-color .15s; }
+.fchip svg { flex: none; width: 18px; height: 18px; fill: none; stroke: #294838; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.fchip .fchip-check { width: 12px; height: 12px; visibility: hidden; }
+.fchip.on { background: #eef3ed; border-color: #294838; }
+.fchip.on .fchip-check { visibility: visible; }
+.fchip:focus-visible { outline: 2px solid #294838; outline-offset: 2px; }
+.fchips.custom .fchip svg { width: 14px; height: 14px; }
+.tag-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.tag-entry input { min-height: 44px; height: 44px; font-size: 16px; }
+.tag-add { min-height: 44px; padding: 0 12px; border: 1px solid #d8d9d2; border-radius: 8px; background: #fff; color: #294838; font: inherit; font-weight: 600; cursor: pointer; }
