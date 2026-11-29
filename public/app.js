@@ -59,7 +59,7 @@ const state = {
 
 /* The backend (server.js): real AI, accounts and saved data. Opened as a plain file, everything stays
    simulated and nothing is saved. account.js loads the person's data and decides the first screen. */
-const BACKEND = { available: false, mode: "simulated", model: null, reason: "", signedIn: false, user: null, accounts: null, devLogin: false };
+const BACKEND = { available: false, mode: "simulated", model: null, reason: "", signedIn: false, user: null, accounts: null, devLogin: false, providers: [] };
 
 /* Recipes from the server's catalog, by id. Every recipe request adds to it, with `invId` already set for
    this person's groceries. The 19 built-in recipes in simulated_responses.js are only used when the app
@@ -89,7 +89,7 @@ function loadBackendStatus() {
     .then((s) => {
       Object.assign(BACKEND, {
         available: true, mode: s.mode, model: s.model, reason: s.reason || "",
-        signedIn: !!s.signedIn, user: s.user, accounts: s.accounts, devLogin: !!s.devLogin,
+        signedIn: !!s.signedIn, user: s.user, accounts: s.accounts, devLogin: !!s.devLogin, providers: s.providers || [],
       });
       return s;
     })
@@ -551,6 +551,7 @@ screens.welcome = () => `
     ${expectationCard("both")}
     <p class="muted center small-text">Setup takes about 2 minutes and only happens once.</p>
     <button class="btn primary block" onclick="startSetup()">Get started</button>
+    <button class="btn ghost block" onclick="openHelp('welcome')">How FridgeFit works</button>
   </div>`;
 
 /* ---- Step 1b: Preferences quiz (allergies required) ---- */

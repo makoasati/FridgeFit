@@ -12,7 +12,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { pickTonightRecipes, detectPhotoItems, readReceipt, suggestSwaps } from "./ai.js";
 import { createStore, supabaseConfigured } from "./lib/store.js";
 import {
-  authConfigured, pkcePair, googleAuthorizeUrl, sendEmailSignIn, verifyEmailCode, exchangeCode,
+  authConfigured, pkcePair, providerAuthorizeUrl, enabledProviders, sendEmailSignIn, verifyEmailCode, exchangeCode,
   deleteAuthUser, explainAuthError, localUserId,
 } from "./lib/auth.js";
 import {
@@ -80,10 +80,22 @@ function status(req) {
     user: user ? { email: user.email, local: !!user.local, admin: isAdmin(user) } : null,
     accounts: LOCAL_MODE ? "local" : store && authConfigured() ? "ready" : "not-set-up",
     devLogin: devLoginAllowed(),
+    providers: signInProviders(),
   };
   if (config.useSimulatedAI) return { ...base, mode: "simulated", reason: "useSimulatedAI is true in config.json", model: null };
   if (!hasKey()) return { ...base, mode: "simulated", reason: "No API key set", model: null };
   return { ...base, mode: "real", model: config.model, provider: config.provider };
+}
+
+// Sign-in buttons follow what's switched on in Supabase, checked at most every 5 minutes.
+const PROVIDERS = { list: ["google"], at: 0 };
+function signInProviders() {
+  if (LOCAL_MODE || !store || !authConfigured()) return [];
+  if (Date.now() - PROVIDERS.at > 300_000) {
+    PROVIDERS.at = Date.now();
+    enabledProviders().then((list) => { PROVIDERS.list = list; }).catch(() => {});
+  }
+  return PROVIDERS.list;
 }
 
 const devLoginAllowed = () => !ON_VERCEL && process.env.DEV_LOGIN === "1";
@@ -937,11 +949,11 @@ function requireAccounts(res) {
   return false;
 }
 
-function startGoogleSignIn(req, res) {
+function startProviderSignIn(req, res, provider) {
   if (!requireAccounts(res)) return;
   const { verifier, challenge } = pkcePair();
   addCookie(req, res, PKCE_COOKIE, seal({ verifier, exp: Date.now() + 600_000 }), 600);
-  redirect(res, googleAuthorizeUrl({ redirectTo: callbackUrl(req), challenge }));
+  redirect(res, providerAuthorizeUrl({ provider, redirectTo: callbackUrl(req), challenge }));
 }
 
 async function startEmailSignIn(req, res) {
@@ -1093,7 +1105,8 @@ export async function handler(req, res) {
     if (route === "GET /api/status") return sendJson(res, 200, status(req));
 
     // Sign-in (Google sign-in is /auth/signin/google; /auth/google is the separate Gmail connection)
-    if (route === "GET /auth/signin/google") return startGoogleSignIn(req, res);
+    if (route === "GET /auth/signin/google") return startProviderSignIn(req, res, "google");
+    if (route === "GET /auth/signin/microsoft") return startProviderSignIn(req, res, "azure");
     if (route === "POST /auth/email") return await startEmailSignIn(req, res);
     if (route === "POST /auth/email/verify") return await verifyEmailSignIn(req, res);
     if (route === "GET /auth/callback") return await finishSignIn(req, res);
