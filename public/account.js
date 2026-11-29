@@ -1,10 +1,10 @@
 /*
- * FridgeFit — accounts and saved data
+ * FridgeFit: accounts and saved data
  * ------------------------------------
- *   1. Start-up      – who is signed in, load their saved data, pick the first screen
- *   2. Sign-in       – Google, or an emailed link / 6-digit code
- *   3. Saving        – after every render, save whatever changed (profile, groceries, saved recipes)
- *   4. Account       – the account screen: today's AI use, sign out, delete account
+ *   1. Start-up: who is signed in, load their saved data, pick the first screen
+ *   2. Sign-in: Google, or an emailed link / 6-digit code
+ *   3. Saving: after every render, save whatever changed (profile, groceries, saved recipes)
+ *   4. Account: the account screen: today's AI use, sign out, delete account
  *
  * Loaded after app.js and scan.js; uses their state, screens, render(), go(), toast() and log().
  */
@@ -67,6 +67,8 @@ async function loadSavedData() {
   const p = me.profile;
   if (p) {
     state.prefs = { ...state.prefs, ...(p.prefs || {}), custom: { cuisines: [], allergies: [], ...((p.prefs || {}).custom || {}) } };
+    // Budgets saved before the dash change ("$50–$100 / week") still match the quiz option
+    if (state.prefs.budget) state.prefs.budget = state.prefs.budget.replace("–", "-");
     state.tasteAnswers = p.tasteAnswers || {};
     state.setupDone = !!p.setupDone;
   }
@@ -126,13 +128,13 @@ screens.signIn = () => {
       <label class="field-label" for="signInEmail">Email</label>
       <input id="signInEmail" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com"
         value="${escapeHtml(si.email)}" onkeydown="if (event.key === 'Enter') sendSignInEmail()">
-      <button class="btn primary block" onclick="sendSignInEmail()" ${si.busy ? "disabled" : ""}>${si.busy ? "Sending…" : "Email me a sign-in link"}</button>`
+      <button class="btn primary block" onclick="sendSignInEmail()" ${si.busy ? "disabled" : ""}>${si.busy ? "Sending..." : "Email me a sign-in link"}</button>`
     : `
       <div class="notice">We sent an email to <b>${escapeHtml(si.email)}</b>. Tap the link in it, or type the code from it here.</div>
       <label class="field-label" for="signInCode">Code from the email</label>
       <input id="signInCode" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" maxlength="10"
         onkeydown="if (event.key === 'Enter') verifySignInCode()">
-      <button class="btn primary block" onclick="verifySignInCode()" ${si.busy ? "disabled" : ""}>${si.busy ? "Checking…" : "Sign in"}</button>
+      <button class="btn primary block" onclick="verifySignInCode()" ${si.busy ? "disabled" : ""}>${si.busy ? "Checking..." : "Sign in"}</button>
       <button class="btn ghost block" onclick="ACCOUNT.signIn = { email: ACCOUNT.signIn.email, sent: false, busy: false, error: '' }; render()">Use a different email</button>`;
   return `
     <div class="welcome sign-in">
@@ -413,7 +415,7 @@ function copyWaiting() {
 screens.admin = () => {
   const L = ADMIN.list;
   if (ADMIN.error) return `<h2>Gmail beta</h2><div class="notice warn">${escapeHtml(ADMIN.error)}</div><button class="btn ghost block" onclick="go('account')">Back</button>`;
-  if (!L) return `<h2>Gmail beta</h2><div class="loading-card"><div class="spinner"></div><span>Loading requests…</span></div>`;
+  if (!L) return `<h2>Gmail beta</h2><div class="loading-card"><div class="spinner"></div><span>Loading requests...</span></div>`;
   const waiting = L.requests.filter((r) => r.status === "requested");
   const when = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "");
   const row = (r) => `

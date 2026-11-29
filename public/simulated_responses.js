@@ -1,5 +1,5 @@
 /*
- * FridgeFit — SIMULATED AI RESPONSES
+ * FridgeFit: SIMULATED AI RESPONSES
  * ----------------------------------
  * Every "AI" output in the prototype comes from this one file.
  * Edit the text and numbers here to change what the app shows.
@@ -26,7 +26,7 @@ window.SIM = {
       "Soy", "Sulfites", "Tree nuts", "Wheat", "No allergies"],
     skills: ["Beginner", "Comfortable", "Confident"],
     times: ["15 min", "30 min", "45+ min"],
-    budgets: ["Under $50 / week", "$50–$100 / week", "$100+ / week"],
+    budgets: ["Under $50 / week", "$50-$100 / week", "$100+ / week"],
   },
 
   /* 8 example recipes for the Yes / No taste check (emoji tiles) */
@@ -75,7 +75,7 @@ window.SIM = {
      urgency: urgent | soon | week | long (controls the tag colour)
      highRisk: meat, fish, dairy, leftovers → freshness check before cooking */
   perishables: [
-    { id: "spinach",  name: "Baby spinach",    emoji: "🥬", qty: "1 bag",     category: "Produce", freshness: "Estimated: use within 1–2 days", urgency: "urgent", confidence: "Needs your check", highRisk: false },
+    { id: "spinach",  name: "Baby spinach",    emoji: "🥬", qty: "1 bag",     category: "Produce", freshness: "Estimated: use within 1 to 2 days", urgency: "urgent", confidence: "Needs your check", highRisk: false },
     { id: "tomatoes", name: "Cherry tomatoes", emoji: "🍅", qty: "1 pint",    category: "Produce", freshness: "Estimated: use within 2 days",   urgency: "soon",   confidence: "High confidence",  highRisk: false },
     { id: "chicken",  name: "Chicken thighs",  emoji: "🍗", qty: "1 lb",      category: "Meat",    freshness: "Estimated: use within 2 days",   urgency: "soon",   confidence: "High confidence",  highRisk: true },
     { id: "feta",     name: "Feta cheese",     emoji: "🧀", qty: "1 tub",     category: "Dairy",   freshness: "Good for about a week",          urgency: "week",   confidence: "High confidence",  highRisk: true },
@@ -90,7 +90,7 @@ window.SIM = {
      ingredients:
        key       → short name used in the steps as {key} (the app swaps in replacement names)
        invId     → which grocery from `perishables` it uses (null = not tracked)
-       pantry    → true for staples assumed on hand (oil, salt, rice, spices…)
+       pantry    → true for staples assumed on hand (oil, salt, rice, spices...)
        optional  → true if the dish still works without it
        allergens → use only: Peanuts, Tree nuts, Dairy, Eggs, Gluten, Shellfish, Fish, Soy
      dislikeTags → use only: Mushrooms, Olives, Cilantro, Tofu, Very spicy food
@@ -152,7 +152,7 @@ window.SIM = {
         "Rinse the {rice}, then simmer it in 2 cups of salted water, covered, for about 15 minutes.",
         "While the rice cooks, pat the {chicken} dry and season with salt, pepper, and the zest of the {lemon}.",
         "Heat 1 tbsp {oil} in a pan over medium-high heat.",
-        "Cook the {chicken} 5–6 minutes per side until golden and cooked through.",
+        "Cook the {chicken} 5 to 6 minutes per side until golden and cooked through.",
         "Move the {chicken} to a plate and squeeze half the {lemon} over it. Let it rest 3 minutes.",
         "In the same pan, warm the rest of the oil and cook the {garlic} for 30 seconds.",
         "Add the {spinach} and stir until wilted (about 1 minute), then fold it into the cooked rice.",
@@ -185,7 +185,7 @@ window.SIM = {
       steps: [
         "Simmer the {rice} in 2 cups of salted water, covered, for about 15 minutes.",
         "Cut the {chicken} into bite-size pieces and toss with the {spices}, salt, and pepper.",
-        "Heat the {oil} in a pan and cook the {chicken} 7–8 minutes, stirring, until cooked through.",
+        "Heat the {oil} in a pan and cook the {chicken} 7 to 8 minutes, stirring, until cooked through.",
         "Stir the {yogurt} with the {garlic} and a pinch of salt to make the sauce.",
         "Season the {tomatoes} with a little salt.",
         "Spoon rice into bowls, top with {chicken} and {tomatoes}, and drizzle with the {yogurt} sauce.",
@@ -273,7 +273,7 @@ window.SIM = {
       ],
       steps: [
         "Cook the {noodles} in salted boiling water according to the package (about 10 minutes).",
-        "Meanwhile, heat the {oil} and cook the {chicken} 6–7 minutes until cooked through.",
+        "Meanwhile, heat the {oil} and cook the {chicken} 6 to 7 minutes until cooked through.",
         "Whisk the {peanutButter} and {soySauce} with 3 tbsp hot water until smooth.",
         "Toss the noodles, {chicken}, sauce, and {spinach} together until wilted.",
       ],
@@ -305,7 +305,7 @@ window.SIM = {
         "Heat the {oil} in a pan over medium heat and cook the {garlic} and {spices} for 30 seconds.",
         "Add the {tomatoes} with a pinch of salt and cook 8 minutes until saucy, mashing them a little.",
         "Stir in the {spinach} until wilted (about 1 minute).",
-        "Make 4 small wells and crack in the {eggs}. Cover and cook 5–6 minutes until the whites set.",
+        "Make 4 small wells and crack in the {eggs}. Cover and cook 5 to 6 minutes until the whites set.",
         "Crumble the {feta} on top and serve with bread if you have it.",
       ],
     },
@@ -361,7 +361,7 @@ window.SIM = {
       ],
       steps: [
         "Slice the {chicken} into strips and toss with the {spices} and a pinch of salt.",
-        "Heat the {oil} in a pan and cook the {chicken} 7–8 minutes until cooked through.",
+        "Heat the {oil} in a pan and cook the {chicken} 7 to 8 minutes until cooked through.",
         "Stir the {yogurt} with a pinch of salt and a splash of water to make the crema.",
         "Warm the {tortillas} in a dry pan, about 30 seconds per side.",
         "Fill the {tortillas} with {chicken} and {tomatoes}, then drizzle with crema.",
@@ -392,7 +392,7 @@ window.SIM = {
       steps: [
         "Simmer the {rice} in 2 cups of salted water, covered, for about 15 minutes.",
         "Toss the {chicken} with the {spices} and a pinch of salt.",
-        "Heat the {oil} and cook the {chicken} 7–8 minutes, stirring, until cooked through.",
+        "Heat the {oil} and cook the {chicken} 7 to 8 minutes, stirring, until cooked through.",
         "Mix the {tomatoes} and {spinach} with a pinch of salt for a quick salsa.",
         "Spoon rice into bowls and top with the {chicken} and salsa.",
       ],
@@ -423,7 +423,7 @@ window.SIM = {
         "Start the {rice}: simmer in 2 cups of salted water, covered, for about 15 minutes.",
         "Mix the {yogurt}, {spices}, {garlic}, and a pinch of salt. Stir in the {chicken} and let it sit 5 minutes.",
         "Heat the oven broiler (grill) to high and spread the {chicken} and {tomatoes} on a baking sheet.",
-        "Broil 10–12 minutes, turning once, until the {chicken} is charred at the edges and cooked through.",
+        "Broil 10 to 12 minutes, turning once, until the {chicken} is charred at the edges and cooked through.",
         "Serve the {chicken} and {tomatoes} over the rice.",
       ],
     },
@@ -514,7 +514,7 @@ window.SIM = {
       steps: [
         "Heat the {oil} in a pot and cook the {chicken} and {garlic} for 4 minutes.",
         "Pour in the {broth} and bring to a boil.",
-        "Add the {orzo} and simmer 9–10 minutes, stirring now and then.",
+        "Add the {orzo} and simmer 9 to 10 minutes, stirring now and then.",
         "Stir in the {spinach} until wilted (about 1 minute).",
         "Squeeze in the {lemon}, season with salt and pepper, and serve.",
       ],
@@ -544,7 +544,7 @@ window.SIM = {
         "Heat the oven to 400°F (200°C).",
         "Toss the {tomatoes} with the {oil}, {spices}, and salt in a small baking dish. Bake 8 minutes.",
         "Make 4 small wells and crack in the {eggs}. Crumble the {feta} around them.",
-        "Bake 8–10 minutes until the whites are set. Serve with toast if you like.",
+        "Bake 8 to 10 minutes until the whites are set. Serve with toast if you like.",
       ],
     },
 
@@ -571,7 +571,7 @@ window.SIM = {
       ],
       steps: [
         "Heat the {oil} in a large pan over high heat and cook the {garlic} for 30 seconds.",
-        "Add the {rice} and stir-fry 3–4 minutes until hot.",
+        "Add the {rice} and stir-fry 3 to 4 minutes until hot.",
         "Push the rice aside, scramble the {eggs} in the empty space, then mix them in.",
         "Add the {spinach} and {soySauce} and toss until wilted (about 1 minute).",
       ],
@@ -600,7 +600,7 @@ window.SIM = {
       ],
       steps: [
         "Pat the {tofu} dry with a towel.",
-        "Heat the {oil} over medium-high heat and fry the {tofu} 6–7 minutes, turning, until golden.",
+        "Heat the {oil} over medium-high heat and fry the {tofu} 6 to 7 minutes, turning, until golden.",
         "Add the {garlic} and {tomatoes} and cook 2 minutes.",
         "Add the {spinach} and {soySauce} and toss until wilted. Serve with rice if you have it.",
       ],
@@ -660,7 +660,7 @@ window.SIM = {
       ],
       steps: [
         "Simmer the {rice} in 2 cups of salted water, covered, for about 15 minutes.",
-        "Heat the {oil} over medium-high heat and stir-fry the {chicken} 6–7 minutes until cooked through.",
+        "Heat the {oil} over medium-high heat and stir-fry the {chicken} 6 to 7 minutes until cooked through.",
         "Add the {garlic} and {ginger} and cook 30 seconds.",
         "Pour in the {sauce} and let it bubble 1 minute until glossy.",
         "Toss in the {spinach} until wilted (about 1 minute). Serve over the rice.",
@@ -731,7 +731,7 @@ window.SIM = {
       { name: "Leave it out",        invId: null,     allergens: [],        note: "Still tasty, a little less salty" },
     ],
     chicken: [
-      { name: "Chickpeas",   invId: null,   pantry: true, allergens: [],       note: "Canned, high protein — best match" },
+      { name: "Chickpeas",   invId: null,   pantry: true, allergens: [],       note: "Canned and high in protein. Best match" },
       { name: "Tofu",        invId: null,   allergens: ["Soy"],  note: "Press it dry so it browns well" },
       { name: "White beans", invId: null,   pantry: true, allergens: [],       note: "Canned, soft and mild" },
       { name: "Eggs",        invId: "eggs", allergens: ["Eggs"], note: "Already in your fridge" },
@@ -812,13 +812,13 @@ window.SIM = {
   /* ---------- Step 6: wrap-up ----------
      {items} is filled in by the app, e.g. "spinach and cherry tomatoes". */
   wrapUp: {
-    title: "Nice work!",
+    title: "Nice work.",
     usedBeforeBad: "You used the {items} before they went bad.",
     nothingUrgent: "Nothing was close to going bad, so your fridge is in good shape.",
     spoiledNote: "The {items} didn't make it, but your swap rescued the meal.",
     spoiledNoteLeftOut: "The {items} didn't make it, so we left that out and adjusted the steps.",
     photoButton: "Add a photo",
-    photoAdded: "Looks delicious! Photo added.",
+    photoAdded: "Photo added.",
     cookbookButton: "Save to cookbook",
     cookbookSaved: "Saved to your cookbook, swaps included.",
     processQuestion: "How did cooking go?",
@@ -830,7 +830,7 @@ window.SIM = {
   /* ---------- Step 7: later (screen before the next-day notification) ----------
      {recipe} is filled in by the app. */
   later: {
-    title: "Enjoy your meal!",
+    title: "Enjoy your meal.",
     body: "We'll check in tomorrow to see how it went and what's left in your fridge.",
     nextDayButton: "Next day",
     notificationApp: "FridgeFit",
@@ -856,7 +856,7 @@ window.SIM = {
     stillHaveOptions: ["Still have it", "It's gone"],
     commentPlaceholder: "Any other thoughts? (optional)",
     saveButton: "Save feedback",
-    thanks: "Thanks! Your next suggestions will reflect this.",
+    thanks: "Thanks. Your next suggestions will reflect this.",
   },
 
   /* ---------- Step 8: progress ----------

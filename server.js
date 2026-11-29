@@ -253,6 +253,23 @@ async function recipeRoute(req, res, job) {
   }
 }
 
+/* Safety net for text the AI writes that people see: no em/en dashes or exclamation marks
+   (the prompts ask for this too). Receipt lines as printed ("raw") are left exactly as they were. */
+function plainText(s) {
+  return String(s)
+    .replace(/(\d)\s*[–—]\s*(\d)/g, "$1 to $2")   // "3–5 days" → "3 to 5 days"
+    .replace(/\s*—\s*/g, ", ")                          // em dash
+    .replace(/\s+–\s+/g, ", ")                          // spaced en dash used like one
+    .replace(/!+/g, ".")
+    .replace(/\.{2,}/g, ".");
+}
+function tidyAI(value, key = "") {
+  if (typeof value === "string") return key === "raw" ? value : plainText(value);
+  if (Array.isArray(value)) return value.map((v) => tidyAI(v, key));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, tidyAI(v, k)]));
+  return value;
+}
+
 /* ------------------------- AI step: tonight's recipes ------------------------- */
 // Code shortlists ~25 recipes from the catalog; the AI picks 3 of those and writes the reasons.
 // Its picks are checked again in code: only shortlisted, allowed, different recipes survive,
@@ -310,7 +327,7 @@ async function handleTonight(req, res) {
     const dropped = [];
     for (const p of result.picks) {
       const e = byId.get(p.recipeId);
-      if (e && !chosen.some((c) => c.recipe.id === p.recipeId)) chosen.push({ ...e, reason: String(p.reason || "").trim().slice(0, 160) || rank.reasonFor(e.match) });
+      if (e && !chosen.some((c) => c.recipe.id === p.recipeId)) chosen.push({ ...e, reason: plainText(String(p.reason || "").trim()).slice(0, 160) || rank.reasonFor(e.match) });
       else dropped.push(p.recipeId);
     }
     for (const e of list) { if (chosen.length >= 3) break; if (!chosen.some((c) => c.recipe.id === e.recipe.id)) chosen.push(e); }
@@ -383,7 +400,7 @@ async function handleSwaps(req, res) {
       const leaveOut = /^leave (it )?out$/i.test(name);
       const homeItem = o.usesHomeItem ? home.find((i) => i.name.toLowerCase() === String(o.usesHomeItem).toLowerCase()) || home.find((i) => F.sameFood(i.name, name)) : null;
       const allergens = F.allergensFor(name);
-      const option = { name: leaveOut ? "Leave it out" : name, note: String(o.note || "").slice(0, 80), invId: homeItem ? homeItem.id : null, pantry: !!o.pantry && !homeItem, allergens };
+      const option = { name: leaveOut ? "Leave it out" : name, note: plainText(String(o.note || "")).slice(0, 80), invId: homeItem ? homeItem.id : null, pantry: !!o.pantry && !homeItem, allergens };
       const blockedBy = allergies.filter((a) => F.allergyHits(a, [{ name, allergens }])).concat(dislikes.filter((d) => F.dislikeHits(d, [{ name }])))
         .concat((Array.isArray(prefs.diets) ? prefs.diets : []).filter((d) => F.dietBlocksFood(d, name)));
       if (!leaveOut && blockedBy.length) hidden.push({ ...option, allergens: blockedBy });
@@ -473,14 +490,14 @@ const photoStep = {
   step: "fridge_or_pantry_photo",
   prefix: "photo",
   run: (image, config) => detectPhotoItems(image, config),
-  toResponse: (r) => ({ items: r.items, unclear: r.unclear, photoProblem: r.photoProblem }),
+  toResponse: (r) => tidyAI({ items: r.items, unclear: r.unclear, photoProblem: r.photoProblem }),
 };
 
 const receiptStep = {
   step: "receipt_photo",
   prefix: "receipt",
   run: (image, config, today) => readReceipt({ image, today }, config),
-  toResponse: (r) => ({ store: r.store, date: r.date, lines: r.lines, problem: r.problem }),
+  toResponse: (r) => tidyAI({ store: r.store, date: r.date, lines: r.lines, problem: r.problem }),
 };
 
 /* ------------------------------ Gmail ------------------------------ */
@@ -1282,7 +1299,7 @@ if (runDirectly) {
     console.log(s.mode === "real" ? `AI: real (${s.model})` : `AI: simulated (${s.reason})`);
     console.log(LOCAL_MODE
       ? "Accounts: laptop mode (one person, saved to data/local-db.json)"
-      : `Accounts: Supabase${supabaseConfigured() ? "" : " auth only — database keys missing"}${devLoginAllowed() ? " · dev login on at /auth/dev-login" : ""}`);
+      : `Accounts: Supabase${supabaseConfigured() ? "" : " auth only, database keys missing"}${devLoginAllowed() ? " · dev login on at /auth/dev-login" : ""}`);
     console.log(`Gmail: ${gmailConfigured() ? "ready to connect" : "not set up (see README)"}`);
     console.log(`Log: http://localhost:${PORT}/log   (file: logs/ai-log.jsonl)`);
     console.log("Press Ctrl+C to stop.");

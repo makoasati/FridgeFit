@@ -49,6 +49,9 @@ const today = () => new Date().toLocaleDateString("en-CA");
 // The fields every detected food item has, whether it came from a photo, a receipt or an email.
 // Freshness comes back as whole numbers of days. The app turns them into the label the user sees,
 // so the wording stays consistent and the date arithmetic is done in code, not by the model.
+// How every piece of text people see should read (kept the same across prompts)
+const WRITING = `Write anything people will see in plain, natural sentences: no em dashes or en dashes (use a comma, a period, or "to" for a range such as "3 to 5 days"), no exclamation marks, no emoji.`;
+
 const ITEM_RULES = `- name: what it is, in plain words, as specific as you can (for example "Baby spinach" or "Bell peppers").
 - category: Produce, Meat (including fish), Dairy (including eggs) or Other.
 - amount: a rough amount, for example "1 bag", "about 6" or "half a tub".
@@ -80,7 +83,9 @@ Choose exactly 3 different recipes from the catalog, best first, and return them
 - learnedFromThisUser (if present) is what this user has taught the app by cooking, rating and skipping: favour their "make again" recipes, cuisines they rated highly and quicker or easier recipes if it says so; steer away from cuisines they rated low, cuisines they recently weren't in the mood for, and ingredients they often swap out.
 - Recipes marked newToUser are ones they haven't cooked. When the user has cooked before, include at least one new recipe among the 3 if a good one fits, so they discover new dishes.
 
-For each pick, write the reason the user will see on the recipe card: one short sentence, under 15 words, in plain words. Name the perishables it uses and how soon they go bad, using only what the data says, for example "Uses the spinach that needs using in 1 to 2 days, plus your tomatoes". Freshness is an estimate, so never give exact dates or say food is safe. No exclamation marks.`;
+For each pick, write the reason the user will see on the recipe card: one short sentence, under 15 words, in plain words. Name the perishables it uses and how soon they go bad, using only what the data says, for example "Uses the spinach that needs using in 1 to 2 days, plus your tomatoes". Freshness is an estimate, so never give exact dates or say food is safe. No exclamation marks.
+
+${WRITING}`;
 
 function suggestTool(recipeIds) {
   return {
@@ -151,7 +156,9 @@ Some things will look like food but you won't be able to tell what they are, for
 - x and y: the center of the thing in the photo, as a percentage of the image width and height (0 is the left or top edge, 100 is the right or bottom edge).
 Don't put things in unclear that you already listed as items, and don't list drinks or shelf-stable food there either.
 
-Only if the photo has no food in it at all, or is too dark or blurry to read, return no items and say what is wrong in photoProblem. If you listed any item, leave photoProblem empty. Never put "this looks like a store" or "this isn't a fridge" in photoProblem. Answer by calling the report_photo_items tool.`;
+Only if the photo has no food in it at all, or is too dark or blurry to read, return no items and say what is wrong in photoProblem. If you listed any item, leave photoProblem empty. Never put "this looks like a store" or "this isn't a fridge" in photoProblem. Answer by calling the report_photo_items tool.
+
+${WRITING}`;
 
 const photoTool = {
   name: "report_photo_items",
@@ -227,7 +234,9 @@ ${ITEM_RULES}
 - fridgeLifeMin and fridgeLifeMax: how many days this food usually keeps in the fridge after it's bought, as whole numbers, for example 5 and 7 for baby spinach. Count from the day of purchase, not from today, and don't adjust for the receipt date: the app does that.
 For an unclear line, fill these fields from your best guess, with low confidence. For pantry and nonfood lines, use name as written, category Other, amount empty, fridgeLifeMin and fridgeLifeMax 0, and confidence high.
 
-Also give the store name if it is shown, and the purchase date as YYYY-MM-DD if it is shown. Otherwise leave them empty. If this isn't a grocery receipt or order, or you can't read it, return no lines and say why in problem. Otherwise leave problem empty. Answer by calling the report_receipt tool.`;
+Also give the store name if it is shown, and the purchase date as YYYY-MM-DD if it is shown. Otherwise leave them empty. If this isn't a grocery receipt or order, or you can't read it, return no lines and say why in problem. Otherwise leave problem empty. Answer by calling the report_receipt tool.
+
+${WRITING}`;
 
 const receiptTool = {
   name: "report_receipt",
@@ -297,7 +306,9 @@ export const ENRICH_PROMPT = `You tidy up recipes imported into FridgeFit, a coo
 - difficulty: Easy, Medium or Hard for a home cook.
 - servings: how many people it feeds, as a whole number (your best estimate if the original doesn't say).
 - allergens: every allergen in the recipe from this list: Celery, Coconut, Corn, Dairy, Eggs, Fish, Gluten, Mustard, Peanuts, Sesame, Shellfish, Soy, Sulfites, Tree nuts. Be conservative: include an allergen whenever an ingredient usually contains it (for example Worcestershire sauce → Fish, soy sauce → Gluten and Soy, pesto → Tree nuts and Dairy).
-- ingredients: for each ingredient index, a short standard name (for example "chicken thighs", "baby spinach", "double cream"), whether it's a pantry staple most kitchens already have (salt, oil, flour, sugar, dried spices, stock cubes, vinegar, soy sauce), and its allergens from the same list.`;
+- ingredients: for each ingredient index, a short standard name (for example "chicken thighs", "baby spinach", "double cream"), whether it's a pantry staple most kitchens already have (salt, oil, flour, sugar, dried spices, stock cubes, vinegar, soy sauce), and its allergens from the same list.
+
+${WRITING}`;
 
 const ALLERGEN_LIST = ["Celery", "Coconut", "Corn", "Dairy", "Eggs", "Fish", "Gluten", "Mustard", "Peanuts", "Sesame", "Shellfish", "Soy", "Sulfites", "Tree nuts"];
 
@@ -378,7 +389,9 @@ You get one ingredient from a recipe, the rest of the recipe, the food the perso
 - Each substitute should work in this recipe. Keep the note to a few words on how to use it, for example "same amount" or "use half, it's stronger".
 - Never suggest anything containing their allergies or dislikes, or anything their diets rule out (for example meat for a vegetarian, pork or alcohol for halal).
 - If the dish works fine without it, include "Leave it out" as an option.
-- No exclamation marks.`;
+- No exclamation marks.
+
+${WRITING}`;
 
 const swapTool = {
   name: "swap_options",

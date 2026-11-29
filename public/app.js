@@ -1,14 +1,14 @@
 /*
- * FridgeFit prototype — app logic
+ * FridgeFit prototype: app logic
  * --------------------------------
  * Sections:
- *   1. State          – everything the prototype remembers while it is open
- *   2. On-screen log  – records every action and piece of feedback
- *   3. AI             – the ONLY code that reads simulated_responses.js
- *   4. Helpers        – small shared functions
- *   5. Screens        – one function per screen, each returns HTML
- *   6. Actions        – what happens when buttons are tapped
- *   7. Render         – draws the current screen
+ *   1. State: everything the prototype remembers while it is open
+ *   2. On-screen log: records every action and piece of feedback
+ *   3. AI: the ONLY code that reads simulated_responses.js
+ *   4. Helpers: small shared functions
+ *   5. Screens: one function per screen, each returns HTML
+ *   6. Actions: what happens when buttons are tapped
+ *   7. Render: draws the current screen
  *
  * Nothing is saved: refreshing the page starts over.
  */
@@ -30,9 +30,9 @@ const state = {
   sourcesDone: {},           // receipt / photo / email -> { items, note } once that source has been used
   adding: null,              // the "Add an item" form on the perishables screen: { when, name, qty }
 
-  // Step 2–4: home screen
+  // Step 2-4: home screen
   home: {
-    list: [],                // [{ recipeId, reason }] — the cards currently shown
+    list: [],                // [{ recipeId, reason }]: the cards currently shown
     mode: "tonight",         // "tonight" | "search" | "similar"
     title: "Suggested recipes",
     subtitle: "",
@@ -48,11 +48,11 @@ const state = {
   freshnessAnswers: {},      // inventory id -> "yes" | "no" (freshness check before cooking)
   review: { swapFor: null, swapTitle: "", pickDislike: false, notice: "" },
 
-  // Step 5–6: cooking and wrap-up
+  // Step 5-6: cooking and wrap-up
   cook: null,                // { recipeId, step, issueOpen, issueKey, notice, wentBad: [], usedBeforeBad: [], photo, saved, process: [], comment }
   cookbook: [],              // meals saved: { recipeId, name, swaps, photo }
 
-  // Step 7–8: next-day follow-up and progress
+  // Step 7-8: next-day follow-up and progress
   follow: null,              // { taste, recipe: [], ingredients: {id: answer}, still: {id: answer}, comment }
   progress: null,            // numbers shown on the progress screen
   stats: null,               // running totals: starts from the simulated past week, grows with every meal
@@ -204,7 +204,7 @@ const AI = {
     });
   },
 
-  /* Search text and/or a filter chip → 3–5 matches, still ranked by what's expiring */
+  /* Search text and/or a filter chip → 3-5 matches, still ranked by what's expiring */
   search(query, chip) {
     const q = query.trim().toLowerCase();
     const matches = Object.keys(SIM.recipes).filter((id) => {
@@ -291,7 +291,7 @@ const AI = {
     return pool[0] ? { recipeId: pool[0], reason: recipeById(pool[0]).reason } : null;
   },
 
-  /* "Show similar" → 3–5 similar recipes */
+  /* "Show similar" → 3-5 similar recipes */
   similarTo(recipeId) {
     const r = recipeById(recipeId);
     const allowed = (id) => id !== recipeId && recipeById(id) && AI.isAllowed(recipeById(id)) &&
@@ -583,7 +583,7 @@ const screens = {};
 
 /* ---- While account.js finds out who is signed in ---- */
 screens.loading = () => `
-  <div class="loading-screen"><div class="spinner"></div><p class="muted center">Loading your kitchen…</p></div>`;
+  <div class="loading-screen"><div class="spinner"></div><p class="muted center">Loading your kitchen...</p></div>`;
 
 /* ---- Step 1a: Welcome + honest expectations ---- */
 screens.welcome = () => `
@@ -768,7 +768,7 @@ screens.receipt = () => {
       <div class="receipt-head"><b>${r.store}</b><span>${r.when}</span></div>
       ${lines}
       <div class="rline total"><span>TOTAL</span><span>${r.total}</span></div>
-      ${state.receiptStage === "scanning" ? `<div class="scan-overlay"><div class="spinner"></div>Reading your receipt…</div>` : ""}
+      ${state.receiptStage === "scanning" ? `<div class="scan-overlay"><div class="spinner"></div>Reading your receipt...</div>` : ""}
     </div>
     ${state.receiptStage === "preview" ? `<button class="btn primary block" onclick="scanReceipt()">${icon("camera")}Use sample receipt photo</button>` : ""}
     ${question}
@@ -903,12 +903,12 @@ function perishableRow(item) {
     </div>`;
 }
 
-/* ---- Step 2 & 4: Home — search, filter chips, suggested recipe cards ---- */
+/* ---- Step 2 & 4: Home: search, filter chips, suggested recipe cards ---- */
 screens.home = () => {
   const h = state.home;
   const chips = (BACKEND.available ? CATALOG_CHIPS : SIM.filterChips).map((c) => chip(c, h.chip === c, `tapFilterChip('${c}')`, "filter")).join("");
   const cards = h.loading
-    ? `<div class="loading-card"><div class="spinner"></div><span>${h.mode === "tonight" ? `Picking recipes ${mealMoment().label} from what you have…` : "Searching recipes…"}</span></div>`
+    ? `<div class="loading-card"><div class="spinner"></div><span>${h.mode === "tonight" ? `Picking recipes ${mealMoment().label} from what you have...` : "Searching recipes..."}</span></div>`
     : h.error
       ? `<div class="notice warn">${escapeHtml(h.error)}</div><button class="btn ghost block" onclick="state.tonight = null; state.home.error = null; showTonight('Retried'); render()">Try again</button>`
       : h.list.length
@@ -942,7 +942,7 @@ screens.home = () => {
     ${cards}`;
 };
 
-/* Short freshness for tight spaces: "Estimated: use within 1–2 days" → "1–2 days" */
+/* Short freshness for tight spaces: "Estimated: use within 1-2 days" → "1-2 days" */
 function shortFreshness(text) {
   const t = String(text || "").replace(/^(Estimated|You said):\s*/i, "").replace(/^use within\s*/i, "");
   return t.charAt(0).toUpperCase() + t.slice(1);
@@ -1018,13 +1018,13 @@ function kitchenItemsFor(recipeId) {
     .sort((a, b) => (URGENCY_ORDER[a.urgency] ?? 2) - (URGENCY_ORDER[b.urgency] ?? 2));
 }
 
-// "1–2d" from an item's freshness, for the little timeline next to each ingredient
+// "1-2d" from an item's freshness, for the little timeline next to each ingredient
 function itemTimeline(it) {
   if (it.pantryItem) return "pantry";
   if (it.pastLife) return "check it";
   const m = /(\d+)\s*to\s*(\d+)\s*days?/i.exec(it.freshness || "") || /(\d+)\s*days?/i.exec(it.freshness || "");
   if (!m) return it.urgency === "urgent" ? "use now" : it.urgency === "soon" ? "a few days" : "";
-  return m[2] ? `${m[1]}–${m[2]}d` : `${m[1]}d`;
+  return m[2] ? `${m[1]}-${m[2]}d` : `${m[1]}d`;
 }
 
 // Just the ingredients: each kitchen item with a colored dot and how long it has
@@ -1090,7 +1090,7 @@ function recipeCard(entry) {
     </div>`;
 }
 
-/* ---- Step 3: Recipe review — ingredients with Missing / Swap, freshness check, feedback ---- */
+/* ---- Step 3: Recipe review: ingredients with Missing / Swap, freshness check, feedback ---- */
 screens.recipe = () => {
   const id = state.currentRecipe;
   const r = recipeById(id);
@@ -1207,7 +1207,7 @@ function swapPanel(ing) {
   const suggested = freshnessWording(original.invId).suggestedSwap;
   if (loading) {
     return `<div class="swap-panel"><div class="swap-title">${state.review.swapTitle}</div>
-      <div class="loading-card small"><div class="spinner"></div><span>Finding swaps that fit this recipe…</span></div></div>`;
+      <div class="loading-card small"><div class="spinner"></div><span>Finding swaps that fit this recipe...</span></div></div>`;
   }
   return `
     <div class="swap-panel">
@@ -1225,7 +1225,7 @@ function swapPanel(ing) {
     </div>`;
 }
 
-/* ---- Step 5: Cook — one step per screen, swaps reflected, "Ingredient issue?" ---- */
+/* ---- Step 5: Cook: one step per screen, swaps reflected, "Ingredient issue?" ---- */
 screens.cook = () => {
   const c = state.cook;
   const r = recipeById(c.recipeId);
@@ -1756,7 +1756,7 @@ async function applySearch(action) {
     let results;
     if (BACKEND.available) {
       const ticket = (state.searchTicket = (state.searchTicket || 0) + 1);
-      Object.assign(h, { loading: true, error: null, mode: "search", title: `Searching ${label}…`, subtitle: "" });
+      Object.assign(h, { loading: true, error: null, mode: "search", title: `Searching ${label}...`, subtitle: "" });
       render({ scrollTop: true });
       try {
         results = (await recipeRequest("/api/recipes/search", { query: h.query, chip: h.chip })).results || [];
@@ -2270,7 +2270,7 @@ screens.followUp = () => {
     ${usedRows ? `<div class="quiz-block"><h4>${F.ingredientsQuestion}</h4>${usedRows}</div>` : ""}
     ${stillRows ? `<div class="quiz-block still"><h4>${F.stillHaveTitle}</h4><p class="hint">${F.stillHaveHint}</p>${stillRows}</div>` : ""}
     <textarea id="followComment" placeholder="${escapeHtml(F.commentPlaceholder)}">${escapeHtml(f.comment)}</textarea>
-    <button class="btn primary block" onclick="saveFollowUp()" ${f.saving ? "disabled" : ""}>${f.saving ? "Saving…" : F.saveButton}</button>
+    <button class="btn primary block" onclick="saveFollowUp()" ${f.saving ? "disabled" : ""}>${f.saving ? "Saving..." : F.saveButton}</button>
     ${f.meal.id && BACKEND.available ? `<button class="link" onclick="skipFollowUp()">Skip this one</button>` : ""}`;
 };
 
