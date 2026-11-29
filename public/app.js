@@ -1614,7 +1614,7 @@ function savePerishables() {
 function showTonight(why) {
   if (!state.tonight && BACKEND.available) { loadRealTonight(why); return; }
   if (!state.tonight) state.tonight = AI.tonight();          // plain-file demo only
-  showRecipes(state.tonight, { mode: "tonight", title: `Suggested ${mealMoment().label}`, subtitle: tonightLabel(), why });
+  showRecipes(state.tonight, { mode: "tonight", title: `Best ${mealMoment().label}`, subtitle: tonightLabel(), why });
   if (BACKEND.available && state.tonight.some((e) => usesUnavailable(e.recipeId))) replaceUnavailable();
 }
 
@@ -1633,7 +1633,8 @@ async function replaceUnavailable() {
 
 function tonightLabel() {
   if (!BACKEND.available) return "Demo recipes";
-  return state.tonightSource ? `Picked by AI from what you have` : "Top matches for what you have";
+  // Says how the list is ordered (see sortBySpoilageThenMatch), whether the AI or the code picked them
+  return "Going-off food first, then your best match";
 }
 
 /* ---- Recipes from the server's catalog. Every request sends the same picture of the person. ---- */
@@ -1694,7 +1695,7 @@ async function realTonight() {
 
 async function loadRealTonight(why) {
   const ticket = (state.tonightTicket = (state.tonightTicket || 0) + 1);
-  Object.assign(state.home, { list: [], mode: "tonight", title: `Suggested ${mealMoment().label}`, subtitle: "", loading: true, error: null, highlight: null });
+  Object.assign(state.home, { list: [], mode: "tonight", title: `Best ${mealMoment().label}`, subtitle: "", loading: true, error: null, highlight: null });
   if (state.screen === "home") render();
   let picks = [];
   try {
@@ -1711,7 +1712,7 @@ async function loadRealTonight(why) {
   if (ticket !== state.tonightTicket) return;   // a newer request replaced this one
   state.tonight = picks.length ? picks : null;
   state.home.loading = false;
-  showRecipes(picks, { mode: "tonight", title: `Suggested ${mealMoment().label}`, subtitle: tonightLabel(), why });
+  showRecipes(picks, { mode: "tonight", title: `Best ${mealMoment().label}`, subtitle: tonightLabel(), why });
   if (state.screen === "home") render({ scrollTop: true });
 }
 
