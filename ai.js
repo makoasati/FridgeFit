@@ -65,7 +65,7 @@ const receiptDays = { fridgeLifeMin: { type: "integer" }, fridgeLifeMax: { type:
 
 /* ------------------------- 1. tonight's recipes ------------------------- */
 
-export const TONIGHT_PROMPT = `You pick tonight's dinner recipes inside FridgeFit, an app that helps busy people cook with what they already have, starting with food that is about to go bad.
+export const TONIGHT_PROMPT = `You pick what to cook next inside FridgeFit (breakfast, lunch, dinner or a late bite, depending on the time of day), an app that helps busy people cook with what they already have, starting with food that is about to go bad.
 
 You get the user's perishables (with estimated freshness), their quiz answers, the example dishes they said Yes or No to, how they rated recent meals (if any), and a shortlist of recipes already filtered for their allergies and ranked by how well they use what's in the kitchen. Each recipe lists which of the user's perishables it uses, what the user would still need to buy, its category (a dessert or side isn't dinner on its own) and its allergens.
 
@@ -75,7 +75,7 @@ Choose exactly 3 different recipes from the catalog, best first, and return them
 - Prefer recipes the user can make with what they have. A recipe that needs something they would have to buy should rank lower.
 - Respect the time they have tonight and their cooking skill.
 - Lean toward the cuisines they picked, dishes like the ones they said Yes to, and dishes like the meals they rated highly. Steer away from ones like meals they rated low.
-- Tonight is dinner: prefer a main dish over a dessert, side or starter.
+- Suit the time of day in tonight.meal: breakfast dishes in the morning (eggs, pancakes, porridge, toast), a main dish for lunch, the afternoon or dinner, something quick and light late at night. A dessert or side isn't a meal on its own.
 - Don't build tonight's meal around food whose freshness says it is past its usual fridge life. The user may not have it anymore.
 - learnedFromThisUser (if present) is what this user has taught the app by cooking, rating and skipping: favour their "make again" recipes, cuisines they rated highly and quicker or easier recipes if it says so; steer away from cuisines they rated low, cuisines they recently weren't in the mood for, and ingredients they often swap out.
 - Recipes marked newToUser are ones they haven't cooked. When the user has cooked before, include at least one new recipe among the 3 if a good one fits, so they discover new dishes.

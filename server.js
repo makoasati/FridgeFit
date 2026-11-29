@@ -207,6 +207,7 @@ function rankContext(body) {
     prefs: body.prefs && typeof body.prefs === "object" ? body.prefs : {},
     tasteAnswers: list(body.tasteAnswers).slice(0, 50),
     minutesTonight: Number(body.minutesTonight) || 0,
+    meal: ["breakfast", "lunch", "afternoon", "dinner", "late"].includes(body.meal) ? body.meal : "dinner",
     exclude: list(body.exclude).map(String).slice(0, 2000),
     liked: body.liked && typeof body.liked === "object" ? body.liked : {},
     disliked: body.disliked && typeof body.disliked === "object" ? body.disliked : {},

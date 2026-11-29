@@ -367,7 +367,7 @@ function metricsCard() {
     <h3 class="section-label">Is the AI learning? (last ${m.days} days)</h3>
     <div class="card account-card">
       <div class="row-between"><span class="muted">People active</span><b>${m.people}</b></div>
-      <div class="row-between"><span class="muted">Tonight suggestion sets</span><b>${m.suggestionSets}</b></div>
+      <div class="row-between"><span class="muted">Suggestion sets</span><b>${m.suggestionSets}</b></div>
       <div class="row-between"><span class="muted">Meals cooked (from suggestions)</span><b>${m.mealsCooked} (${m.mealsFromSuggestions})</b></div>
       <div class="row-between"><span class="muted">Cook rate</span>${show(m.cookRate, 60)}</div>
       <div class="row-between"><span class="muted">Precision@3 (cooked within 2 days)</span>${show(m.precisionAt3)}</div>

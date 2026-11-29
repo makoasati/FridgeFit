@@ -143,3 +143,16 @@ test("dietary needs filter the ranking, and low-carb leans away from carbs", asy
   assert.ok(rank.score(pasta, m(pasta), ctx(["Low-carb"])) < rank.score(pasta, m(pasta), ctx([])));
   assert.equal(rank.score(salad, m(salad), ctx(["Low-carb"])), rank.score(salad, m(salad), ctx([])));
 });
+
+test("the time of day changes what comes first: breakfast dishes in the morning, mains at dinner", async () => {
+  const rank = await import("../lib/rank.js");
+  const pancakes = { id: "p", name: "Pancakes", category: "Breakfast", minutes: 20, ingredients: [{ name: "eggs" }, { name: "milk" }] };
+  const stew = { id: "s", name: "Beef stew", category: "Beef", minutes: 20, ingredients: [{ name: "beef" }, { name: "carrots" }] };
+  const cake = { id: "c", name: "Chocolate cake", category: "Dessert", minutes: 20, ingredients: [{ name: "eggs" }, { name: "cocoa" }] };
+  const sc = (r, meal) => rank.score(r, rank.matchRecipe(r, []), { prefs: {}, meal, inventory: [] });
+  assert.ok(sc(pancakes, "breakfast") > sc(stew, "breakfast"), "pancakes beat stew in the morning");
+  assert.ok(sc(stew, "dinner") > sc(pancakes, "dinner"), "stew beats pancakes at dinner");
+  assert.ok(sc(stew, "lunch") > sc(cake, "lunch"), "no cake for lunch");
+  const longOne = { ...stew, id: "l", minutes: 60 };
+  assert.ok(sc(longOne, "late") < sc(stew, "late"), "late at night, quicker wins");
+});
