@@ -557,7 +557,8 @@ function expiringNames() {
 
 /* Replace the home list and log every recipe shown, with its context */
 function showRecipes(list, { mode, title, subtitle, why }) {
-  list = sortBySpoilageThenMatch(list.filter((e) => recipeById(e.recipeId)));   // food going off first, then best match
+  const seen = new Set();
+  list = sortBySpoilageThenMatch(list.filter((e) => recipeById(e.recipeId) && !seen.has(e.recipeId) && seen.add(e.recipeId)));   // food going off first, then best match; no repeats
   Object.assign(state.home, { list, mode, title, subtitle, highlight: null });
   // Remember where each shown recipe came from, so a cooked meal can be linked to its recommendation
   state.recFrom = state.recFrom || {};
@@ -1043,13 +1044,21 @@ function statBadges(r) {
     <span class="stat plain">${icon("gauge", "sm")}${escapeHtml(r.difficulty || "")}</span>`;
 }
 
-// Spoilage first, then match: recipes using the food that's going off soonest come to the top
-function spoilageScore(recipeId) {
-  const w = { urgent: 3, soon: 2, week: 0.5, long: 0 };
-  return kitchenItemsFor(recipeId).reduce((s, it) => s + (it.pantryItem ? 0 : it.pastLife ? 3 : w[it.urgency] ?? 0), 0);
+// Spoilage first, then match. Order by:
+//   1. how urgent the most urgent kitchen item is (use now > a few days > a week > longer),
+//   2. then match %: of two recipes rescuing the same chicken, the one you can make wins,
+//   3. then how many going-off items it uses.
+const SPOIL_LEVEL = { urgent: 3, soon: 2, week: 1, long: 0 };
+function spoilageLevel(recipeId) {
+  return kitchenItemsFor(recipeId).reduce((m, it) => Math.max(m, it.pantryItem ? 0 : it.pastLife ? 3 : SPOIL_LEVEL[it.urgency] ?? 0), 0);
+}
+function goingOffCount(recipeId) {
+  return kitchenItemsFor(recipeId).filter((it) => !it.pantryItem && (it.pastLife || it.urgency === "urgent" || it.urgency === "soon")).length;
 }
 function sortBySpoilageThenMatch(list) {
-  return [...list].sort((a, b) => spoilageScore(b.recipeId) - spoilageScore(a.recipeId) || matchPercent(b.recipeId) - matchPercent(a.recipeId));
+  return [...list].sort((a, b) => spoilageLevel(b.recipeId) - spoilageLevel(a.recipeId)
+    || matchPercent(b.recipeId) - matchPercent(a.recipeId)
+    || goingOffCount(b.recipeId) - goingOffCount(a.recipeId));
 }
 
 function recipeCard(entry) {
