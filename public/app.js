@@ -34,7 +34,7 @@ const state = {
   home: {
     list: [],                // [{ recipeId, reason }] — the cards currently shown
     mode: "tonight",         // "tonight" | "search" | "similar"
-    title: "Suggested recipes tonight",
+    title: "Suggested recipes",
     subtitle: "",
     query: "",
     chip: null,
@@ -523,6 +523,17 @@ function todayName() {
   return new Date().toLocaleDateString("en-US", { weekday: "long" });
 }
 
+/* What meal it's time for, from the person's own clock, so the app reads right at any hour:
+   breakfast before 11, lunch until 3, an afternoon bite until 5, dinner until 10, then late night. */
+function mealMoment(now = new Date()) {
+  const h = now.getHours() + now.getMinutes() / 60;
+  if (h >= 5 && h < 11) return { key: "breakfast", heading: "Breakfast", when: "this morning", label: "for breakfast" };
+  if (h >= 11 && h < 15) return { key: "lunch", heading: "Lunch", when: "for lunch", label: "for lunch" };
+  if (h >= 15 && h < 17) return { key: "afternoon", heading: "This afternoon", when: "this afternoon", label: "for later today" };
+  if (h >= 17 && h < 22) return { key: "dinner", heading: "Tonight", when: "tonight", label: "for tonight" };
+  return { key: "late", heading: "Late-night bite", when: "tonight", label: "for a late bite" };
+}
+
 /* Today's date on the device, as YYYY-MM-DD in local time (not UTC) */
 function localDate() {
   const d = new Date();
@@ -784,7 +795,7 @@ screens.perishables = () => {
     ${addItemForm()}
     ${BACKEND.mode === "real" ? `<button class="btn ghost block" onclick="go('addGroceries')">${icon("receipt")}Add from a receipt, photo or email</button>` : ""}
     <div class="note-card">${icon("jar")}<span>${SIM.pantryNote}</span></div>
-    <button class="btn primary block" onclick="savePerishables()">${state.setupDone ? "Save and update tonight's recipes" : "Save and see tonight's recipes"}</button>`;
+    <button class="btn primary block" onclick="savePerishables()">${state.setupDone ? "Save and update my recipes" : "Save and see my recipes"}</button>`;
 };
 
 /* Add something the receipt or photo missed. The user says roughly when it needs using. */
@@ -896,7 +907,7 @@ screens.home = () => {
   const h = state.home;
   const chips = (BACKEND.available ? CATALOG_CHIPS : SIM.filterChips).map((c) => chip(c, h.chip === c, `tapFilterChip('${c}')`, "filter")).join("");
   const cards = h.loading
-    ? `<div class="loading-card"><div class="spinner"></div><span>${h.mode === "tonight" ? "Picking tonight's recipes from what you have…" : "Searching recipes…"}</span></div>`
+    ? `<div class="loading-card"><div class="spinner"></div><span>${h.mode === "tonight" ? `Picking recipes ${mealMoment().label} from what you have…` : "Searching recipes…"}</span></div>`
     : h.error
       ? `<div class="notice warn">${escapeHtml(h.error)}</div><button class="btn ghost block" onclick="state.tonight = null; state.home.error = null; showTonight('Retried'); render()">Try again</button>`
       : h.list.length
@@ -907,8 +918,8 @@ screens.home = () => {
   const pending = BACKEND.available && state.pendingFollowUp;
   return `
     <div class="greeting">
-      <span class="eyebrow">${todayName()} · ${minutesTonight()} min tonight</span>
-      <h1>Tonight</h1>
+      <span class="eyebrow">${todayName()} · ${minutesTonight()} min to cook</span>
+      <h1>${mealMoment().heading}</h1>
     </div>
     ${pending ? `
       <button class="followup-card" onclick="openFollowUp(state.pendingFollowUp)">
@@ -1027,7 +1038,7 @@ function statBadges(r) {
   const pct = matchPercent(r.id);
   const m = pct >= 75 ? "good" : pct >= 40 ? "mid" : "bad";
   return `
-    <span class="stat ${t}" title="${r.minutes <= tonight ? "Fits your time tonight" : "Longer than your time tonight"}">${icon("clock", "sm")}${r.minutes} min</span>
+    <span class="stat ${t}" title="${r.minutes <= tonight ? "Fits your cooking time" : "Longer than your cooking time"}">${icon("clock", "sm")}${r.minutes} min</span>
     <span class="stat ${m}" title="Share of ingredients you have">${icon("check", "sm")}${pct}% match</span>
     <span class="stat plain">${icon("gauge", "sm")}${escapeHtml(r.difficulty || "")}</span>`;
 }
@@ -1594,7 +1605,7 @@ function savePerishables() {
 function showTonight(why) {
   if (!state.tonight && BACKEND.available) { loadRealTonight(why); return; }
   if (!state.tonight) state.tonight = AI.tonight();          // plain-file demo only
-  showRecipes(state.tonight, { mode: "tonight", title: "Suggested recipes tonight", subtitle: tonightLabel(), why });
+  showRecipes(state.tonight, { mode: "tonight", title: `Suggested ${mealMoment().label}`, subtitle: tonightLabel(), why });
   if (BACKEND.available && state.tonight.some((e) => usesUnavailable(e.recipeId))) replaceUnavailable();
 }
 
@@ -1626,6 +1637,7 @@ function rankContext(extraExclude = []) {
     tasteAnswers: SIM.exampleRecipes.filter((r) => state.tasteAnswers[r.id])
       .map((r) => ({ dish: r.name, cuisine: r.cuisine, answer: state.tasteAnswers[r.id] })),
     minutesTonight: minutesTonight(),
+    meal: mealMoment().key,                  // breakfast, lunch, afternoon, dinner or late: picks suit the time of day
     exclude: [...new Set([...state.saved, ...state.rejected, ...(state.recentlyCooked || []).slice(0, 3), ...extraExclude])],
     liked: state.liked || {},
     disliked: state.disliked || {},
@@ -1657,7 +1669,7 @@ async function realTonight() {
   const real = BACKEND.mode === "real";
   const p = state.prefs;
   const data = await recipeRequest(real ? "/api/tonight" : "/api/recipes/shortlist", real ? {
-    tonight: { day: todayName(), minutesAvailable: minutesTonight() },
+    tonight: { day: todayName(), meal: mealMoment().key, minutesAvailable: minutesTonight() },
     preferences: { cuisines: p.cuisines, dislikes: p.dislikes, allergies: p.allergies, diets: p.diets || [], skill: p.skill, weeknightTime: p.time, budget: p.budget },
     perishables: state.inventory.filter((i) => inventoryItem(i.id) && !i.pantryItem).map((i) => ({ name: i.name, amount: i.qty, freshness: i.freshness, urgency: i.urgency })),
     recentRatings: state.recentRatings || [],
@@ -1673,7 +1685,7 @@ async function realTonight() {
 
 async function loadRealTonight(why) {
   const ticket = (state.tonightTicket = (state.tonightTicket || 0) + 1);
-  Object.assign(state.home, { list: [], mode: "tonight", title: "Suggested recipes tonight", subtitle: "", loading: true, error: null, highlight: null });
+  Object.assign(state.home, { list: [], mode: "tonight", title: `Suggested ${mealMoment().label}`, subtitle: "", loading: true, error: null, highlight: null });
   if (state.screen === "home") render();
   let picks = [];
   try {
@@ -1683,14 +1695,14 @@ async function loadRealTonight(why) {
     state.home.recId = answer.recId;
   } catch (error) {
     if (ticket !== state.tonightTicket) return;
-    log("AI", `Couldn't load tonight's recipes (${error.message})`);
+    log("AI", `Couldn't load recipes (${error.message})`);
     state.home.error = error.data && error.data.limitReached ? error.message : "Couldn't load recipes. Check your connection and try again.";
     state.tonightSource = null;
   }
   if (ticket !== state.tonightTicket) return;   // a newer request replaced this one
   state.tonight = picks.length ? picks : null;
   state.home.loading = false;
-  showRecipes(picks, { mode: "tonight", title: "Suggested recipes tonight", subtitle: tonightLabel(), why });
+  showRecipes(picks, { mode: "tonight", title: `Suggested ${mealMoment().label}`, subtitle: tonightLabel(), why });
   if (state.screen === "home") render({ scrollTop: true });
 }
 
@@ -1751,6 +1763,7 @@ async function applySearch(action) {
 function openRecipe(id) {
   const r = recipeById(id);
   state.currentRecipe = id;
+  if (state.screen !== "recipe") state.recipeFrom = ["saved", "shopping", "perishables"].includes(state.screen) ? state.screen : "home";
   state.review = { swapFor: null, swapTitle: "", pickDislike: false, notice: "" };
   log("Recipe", `Opened “${r.name}” (${matchPercent(id)}% match, ${r.minutes} min, predicted ${r.predictedRating})`);
   const check = AI.freshnessCheckFor(id);
@@ -2426,9 +2439,14 @@ function renderAppBar() {
   const setupScreens = ["quizPrefs", "quizTaste", "addGroceries", "receipt", "receiptPhoto", "fridgePhoto", "email", "pasteReceipt", "gmailRequest", "forward", "outlook", "scanReview", "perishables"];
   // After setup, the grocery and taste screens are reached from home, so "back" goes home
   const done = state.setupDone;
-  const back = { quizPrefs: done ? "home" : null, quizTaste: "quizPrefs", addGroceries: done ? "home" : "quizTaste", receipt: "addGroceries", fridgePhoto: "addGroceries", receiptPhoto: "addGroceries", email: "addGroceries", pasteReceipt: "addGroceries", gmailRequest: "addGroceries", forward: "addGroceries", outlook: "addGroceries", scanReview: "addGroceries", perishables: done ? "home" : state.receiptStage === "scanned" ? "receipt" : "addGroceries", recipe: "home", progress: "home" }[state.screen];
+  let back = { quizPrefs: done ? "home" : null, quizTaste: "quizPrefs", addGroceries: done ? "home" : "quizTaste", receipt: "addGroceries", fridgePhoto: "addGroceries", receiptPhoto: "addGroceries", email: "addGroceries", pasteReceipt: "addGroceries", gmailRequest: "addGroceries", forward: "addGroceries", outlook: "addGroceries", scanReview: "addGroceries", perishables: done ? "home" : state.receiptStage === "scanned" ? "receipt" : "addGroceries", recipe: "home", progress: "home" }[state.screen];
   const tabs = tabList();
+  // Detail screens keep the tab bar, with their section highlighted, so any tab is one tap away
+  const parent = { recipe: state.recipeFrom || "home", progress: "account", help: state.setupDone ? "account" : null }[state.screen];
+  if (state.screen === "recipe" && back) back = state.recipeFrom || "home";
   const onTab = tabs.some((t) => t.screen === state.screen);
+  const withTabs = onTab || (!!parent && tabs.some((t) => t.screen === parent));
+  const active = onTab ? state.screen : parent;
   document.getElementById("appbar").innerHTML = onTab
     ? `<div class="brand">${BRAND}</div><span class="appbar-note"></span>`
     : `
@@ -2438,16 +2456,16 @@ function renderAppBar() {
       ? `<span class="appbar-note">${setupScreens.includes(state.screen) && !done ? "Setup" : ""}</span>`
       : accountButton()}`;
   const bar = document.getElementById("tabbar");
-  bar.classList.toggle("show", onTab);
-  bar.innerHTML = onTab ? tabs.map((t) => `
-    <button class="tab ${t.screen === state.screen ? "on" : ""}" onclick="${t.onclick}" ${t.screen === state.screen ? 'aria-current="page"' : ""}>${icon(t.icon)}${t.label}</button>`).join("") : "";
+  bar.classList.toggle("show", withTabs);
+  bar.innerHTML = withTabs ? tabs.map((t) => `
+    <button class="tab ${t.screen === active ? "on" : ""}" onclick="${t.screen === active && !onTab ? `go('${t.screen}')` : t.onclick}" ${t.screen === active ? 'aria-current="page"' : ""}>${icon(t.icon)}${t.label}</button>`).join("") : "";
 }
 
 /* Bottom tabs, once setup is done. Account only for signed-in (non-local) users. */
 function tabList() {
   if (!state.setupDone) return [];
   const tabs = [
-    { screen: "home", label: "Tonight", icon: "home", onclick: "state.screen === 'home' ? backToTonight() : go('home')" },
+    { screen: "home", label: "Today", icon: "home", onclick: "state.screen === 'home' ? backToTonight() : go('home')" },
     { screen: "perishables", label: "Kitchen", icon: "fridge", onclick: "go('perishables')" },
     { screen: "shopping", label: (typeof shoppingOpen === "function" && shoppingOpen().length) ? `List (${shoppingOpen().length})` : "List", icon: "clipboard", onclick: "go('shopping')" },
     { screen: "saved", label: "Saved", icon: "bookmark", onclick: "go('saved')" },

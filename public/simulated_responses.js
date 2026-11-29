@@ -814,7 +814,7 @@ window.SIM = {
   wrapUp: {
     title: "Nice work!",
     usedBeforeBad: "You used the {items} before they went bad.",
-    nothingUrgent: "Nothing was close to going bad tonight, so your fridge is in good shape.",
+    nothingUrgent: "Nothing was close to going bad, so your fridge is in good shape.",
     spoiledNote: "The {items} didn't make it, but your swap rescued the meal.",
     spoiledNoteLeftOut: "The {items} didn't make it, so we left that out and adjusted the steps.",
     photoButton: "Add a photo",
