@@ -16,6 +16,7 @@
 /* =========================== 1. STATE =========================== */
 const state = {
   screen: "loading",         // account.js moves on once it knows who is signed in
+  shopping: [],              // the shopping list (shopping.js), saved with the account
   setupDone: false,          // saved with the profile; true once the first grocery list is confirmed
   prefs: { cuisines: [], dislikes: [], allergies: [], skill: null, time: null, budget: null, custom: { cuisines: [], allergies: [] } },
   tasteAnswers: {},          // example recipe id -> "yes" | "no"
@@ -1023,6 +1024,7 @@ screens.recipe = () => {
     <div class="list-head"><h3>Ingredients</h3><span class="muted small-text">${onHand} of ${ings.length} on hand</span></div>
     <div class="ing-list">${ings.map((ing) => ingredientRow(id, ing)).join("")}</div>
     <p class="muted small-text">Pantry staples are assumed on hand. Missing something? Tap Missing or Swap.</p>
+    ${typeof shoppingButton === "function" ? shoppingButton(id) : ""}
     ${(r.allergens || []).length ? `<p class="muted small-text">Allergen tags (a guide, not a guarantee; always check labels): ${escapeHtml(r.allergens.join(", "))}.</p>` : ""}
     ${r.credit ? `<p class="muted small-text credit">Recipe from <a href="https://www.themealdb.com" target="_blank" rel="noopener">${escapeHtml(r.credit)}</a>${r.sourceUrl ? ` · <a href="${escapeHtml(r.sourceUrl)}" target="_blank" rel="noopener">original</a>` : ""}${r.videoUrl ? ` · <a href="${escapeHtml(r.videoUrl)}" target="_blank" rel="noopener">video</a>` : ""}</p>` : ""}
 
@@ -2375,6 +2377,7 @@ function tabList() {
   const tabs = [
     { screen: "home", label: "Tonight", icon: "home", onclick: "state.screen === 'home' ? backToTonight() : go('home')" },
     { screen: "perishables", label: "Kitchen", icon: "fridge", onclick: "go('perishables')" },
+    { screen: "shopping", label: (typeof shoppingOpen === "function" && shoppingOpen().length) ? `List (${shoppingOpen().length})` : "List", icon: "clipboard", onclick: "go('shopping')" },
     { screen: "saved", label: "Saved", icon: "bookmark", onclick: "go('saved')" },
   ];
   if (BACKEND.signedIn && !(BACKEND.user && BACKEND.user.local) && typeof openAccount === "function") {

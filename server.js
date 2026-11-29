@@ -18,7 +18,7 @@ import {
 import {
   loadMe, saveProfile, syncInventory, syncMarks, logEvent, chargeAI, deleteUserData, addMeal, updateMeal, history,
   gmailAccess, requestGmail, listGmailRequests, decideGmail,
-  listSenders, addSender, removeSender, senderMap, verifySender, seenMessageIds, markSeen, getSetting, setSetting, learningMetrics,
+  listSenders, addSender, removeSender, senderMap, verifySender, seenMessageIds, markSeen, getSetting, setSetting, learningMetrics, saveShopping,
 } from "./lib/user-data.js";
 import * as rank from "./lib/rank.js";
 import { learnedForAI, predictRating, globalStats } from "./lib/learn.js";
@@ -1186,6 +1186,7 @@ export async function handler(req, res) {
     if (route === "PUT /api/profile") return await withUser(req, res, (user, body) => saveProfile(store, user, body));
     if (route === "PUT /api/inventory") return await withUser(req, res, (user, body) => syncInventory(store, user, body));
     if (route === "PUT /api/marks") return await withUser(req, res, (user, body) => syncMarks(store, user, body));
+    if (route === "PUT /api/shopping") return await withUser(req, res, (user, body) => saveShopping(store, user, body));
     if (route === "POST /api/meals") return await withUser(req, res, (user, body) => addMeal(store, user, body));
     if (req.method === "PATCH" && pathname.startsWith("/api/meals/")) {
       const mealId = decodeURIComponent(pathname.slice("/api/meals/".length));

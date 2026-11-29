@@ -679,3 +679,17 @@ a.btn.block { display: flex; }
 @media (max-width: 900px) { .log-toggle { bottom: 92px; } }
 
 label.btn { cursor: pointer; }
+
+/* Shopping list */
+.shop-add { margin: 4px 0 2px; }
+.shop-row { display: flex; align-items: center; gap: 12px; padding: 11px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.shop-check { flex: none; width: 24px; height: 24px; border-radius: 7px; border: 1.5px solid var(--line-2); background: var(--surface); display: grid; place-items: center; padding: 0; color: #fff; cursor: pointer; }
+.shop-check svg { width: 15px; height: 15px; }
+.shop-row.checked .shop-check { background: var(--accent); border-color: var(--accent); }
+.shop-main { flex: 1; min-width: 0; cursor: pointer; }
+.shop-name { font-size: 15px; color: var(--ink); }
+.shop-row.checked .shop-name { color: var(--ink-3); text-decoration: line-through; }
+.shop-for { font-size: 12.5px; color: var(--ink-3); margin-top: 2px; }
+.empty-card { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; padding: 24px 16px; color: var(--ink-2); background: var(--surface); border: 1px dashed var(--line-2); border-radius: var(--radius); font-size: 14px; }
+.empty-card svg { width: 26px; height: 26px; color: var(--ink-3); }
+.empty-card p { margin: 0; }

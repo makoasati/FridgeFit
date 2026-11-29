@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createStore } from "../lib/store.js";
-import { loadMe, saveProfile, syncInventory, syncMarks, chargeAI, deleteUserData, itemToRow, rowToItem, logEvent } from "../lib/user-data.js";
+import { loadMe, saveProfile, syncInventory, syncMarks, chargeAI, deleteUserData, itemToRow, rowToItem, logEvent, saveShopping } from "../lib/user-data.js";
 import { pkcePair, localUserId, googleAuthorizeUrl, providerAuthorizeUrl, enabledProviders, exchangeCode, explainAuthError } from "../lib/auth.js";
 
 const tmpStore = () => createStore({ env: {}, file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ff-")), "db.json") });
@@ -259,4 +259,18 @@ test("Microsoft sign-in asks Supabase for the azure provider with the email scop
 test("sign-in buttons follow the providers switched on in Supabase", async () => {
   const fetchImpl = async () => ({ ok: true, json: async () => ({ external: { google: true, azure: true, github: true, email: true } }) });
   assert.deepEqual(await enabledProviders({ env: { SUPABASE_URL: "https://x.supabase.co", SUPABASE_PUBLISHABLE_KEY: "k" }, fetchImpl }), ["google", "azure"]);
+});
+
+test("the shopping list saves with the account, comes back on load, and keeps only clean fields", async () => {
+  const store = tmpStore();
+  await saveShopping(store, alice, { items: [
+    { id: "b1", name: "Lemons", qty: "2", aisle: "Produce", for: [{ recipeId: "r1", name: "Tandoori chicken" }], checked: false, extra: "dropped" },
+    { id: "b2", name: "Ginger", checked: true },
+    { name: "no id" },
+  ] });
+  const me = await loadMe(store, alice, { limit: 40 });
+  assert.equal(me.shopping.length, 2);
+  assert.deepEqual(me.shopping[0], { id: "b1", name: "Lemons", qty: "2", aisle: "Produce", for: [{ recipeId: "r1", name: "Tandoori chicken" }], checked: false, addedAt: null });
+  assert.equal(me.shopping[1].checked, true);
+  assert.deepEqual((await loadMe(store, bob, { limit: 40 })).shopping, [], "someone else's list stays theirs");
 });

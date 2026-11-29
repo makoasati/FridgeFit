@@ -58,7 +58,8 @@ screens.help = () => {
         <li><b>Tonight</b> shows 3 recipes that use your food that's going off first, fit your time and skip your allergies.</li>
         <li>Missing something? Tap <b>Swap</b> for a substitute, or <b>Not quite right?</b> to see a different recipe and tell us why.</li>
         <li>Search any recipe or ingredient, filter with the chips (15 min, Vegetarian…), and save recipes for later.</li>
-        <li>Tap <b>I cooked this</b> when you're done. The ingredients you used come off your list.</li>
+        <li>Need to buy something? On a recipe, tap <b>Add missing to shopping list</b>, or type items on the <b>List</b> tab. Tick things off in the store, then tap <b>Put bought items in the Kitchen</b> so FridgeFit can cook with them.</li>
+        <li>Tap <b>Done</b> when you've cooked it. The ingredients you used come off your Kitchen list.</li>
       </ol>`)}
 
     ${step("5. Rate it, and FridgeFit learns", `
