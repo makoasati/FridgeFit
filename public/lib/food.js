@@ -99,7 +99,8 @@
     [/\b(oat|almond|soy|soya|rice) milk/, "plant milk"],
     [/\bbutter\b(?!milk|nut|bean| beans)/, "butter"],
     [/\bbuttermilk/, "buttermilk"],
-    [/\b(whole |semi[- ]skimmed |skimmed |2% )?milk\b/, "milk"],
+    // Not milk chocolate, coconut/almond/oat/soy milk, or condensed/evaporated/powdered milk
+    [/(?<!(coconut|almond|oat|soy|soya|rice|condensed|evaporated|powdered) )\b(whole |semi[- ]skimmed |skimmed |2% )?milk\b(?! ?(chocolate|powder|choc))/, "milk"],
     [/\btofu/, "tofu"],
     [/\bbreadcrumbs?|\bpanko/, "breadcrumbs"],
     [/\bbread flour|\bstrong (white |wholemeal )?flour/, "flour"],

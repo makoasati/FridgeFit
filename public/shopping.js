@@ -17,9 +17,21 @@ const AISLE_WORDS = [
 function aisleFor(name) {
   const text = String(name || "");
   if (/\bfrozen\b/i.test(text)) return "Frozen";
+  // Baking and snacks before dairy, so "milk chocolate" isn't filed with the milk
+  if (/\b(chocolate|cocoa|caramel|marshmallows?|sprinkles|biscuits?|cookies|crackers|crisps|chips|sweets|candy|mars bars?|sugar|flour|baking|yeast|syrup|honey|jam)\b/i.test(text)) return "Pantry";
   for (const [aisle, re] of AISLE_WORDS) if (re.test(text)) return aisle;
   if (FFFood.isPantryStaple(text)) return "Pantry";
   return "Other";
+}
+
+/* The same thing to buy: same food, and one name contains the other ("butter" / "salted butter",
+   "lemon" / "lemons"). "Chicken thighs" and "chicken breast" stay separate; so do milk and milk chocolate. */
+function sameShopItem(a, b) {
+  const x = String(a || "").toLowerCase().trim(), y = String(b || "").toLowerCase().trim();
+  if (x === y) return true;
+  if (FFFood.standardName(x) !== FFFood.standardName(y)) return false;
+  const base = (s) => s.replace(/(es|s)/g, "");
+  return base(x).includes(base(y)) || base(y).includes(base(x));
 }
 
 const shoppingOpen = () => (state.shopping || []).filter((i) => !i.checked);
@@ -32,16 +44,20 @@ function addToShopping(items, recipe) {
   for (const it of items) {
     const name = String(it.name || "").trim();
     if (!name) continue;
-    const same = state.shopping.find((s) => !s.checked && (s.name.toLowerCase() === name.toLowerCase() || FFFood.sameFood(s.name, name)));
+    const same = state.shopping.find((s) => !s.checked && sameShopItem(s.name, name));
     const tag = recipe ? { recipeId: recipe.id, name: recipe.name } : null;
     if (same) {
-      if (tag && !(same.for || []).some((r) => r.recipeId === tag.recipeId)) same.for = [...(same.for || []), tag];
+      if (tag && !(same.for || []).some((r) => r.recipeId === tag.recipeId)) {
+        same.for = [...(same.for || []), tag];
+        same.amount = FFUnits.addAmounts(same.amount, it.amount);   // 200 g + 300 g = 500 g
+      } else if (!tag && it.amount) same.amount = FFUnits.addAmounts(same.amount, it.amount);
       continue;
     }
     state.shopping.push({
       id: `buy-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       name: name.charAt(0).toUpperCase() + name.slice(1),
-      qty: String(it.qty || "").trim(),
+      amount: it.amount || null,           // { v, u: "g" | "ml" | "count" }, shown in the person's measurements
+      qty: String(it.qty || "").trim(),    // a written amount when there's no number to work with ("large piece")
       aisle: aisleFor(name),
       for: tag ? [tag] : [],
       checked: false,
@@ -59,7 +75,7 @@ function missingForRecipe(recipeId) {
 }
 
 function onShoppingList(name) {
-  return (state.shopping || []).some((s) => !s.checked && (s.name.toLowerCase() === String(name).toLowerCase() || FFFood.sameFood(s.name, name)));
+  return (state.shopping || []).some((s) => !s.checked && sameShopItem(s.name, name));
 }
 
 /* The button on the recipe page */
@@ -76,10 +92,21 @@ function shoppingButton(recipeId) {
 function addRecipeToShopping(recipeId) {
   const r = recipeById(recipeId);
   const need = missingForRecipe(recipeId).filter((i) => !onShoppingList(i.name));
-  const n = addToShopping(need.map((i) => ({ name: i.name, qty: i.qty })), r);
+  // Recipe amounts become shopping amounts; spoons and pinches don't (you buy the jar)
+  const n = addToShopping(need.map((i) => {
+    const amount = FFUnits.shoppingAmount(i.qty);
+    const vague = /\b(tsp|tbsp|teaspoons?|tablespoons?|pinch|dash|splash|to taste|garnish|sprinkl)/i.test(i.qty || "");
+    return { name: i.name, amount, qty: amount || vague ? "" : i.qty };
+  }), r);
   log("Shopping", `Added ${need.map((i) => i.name).join(", ")} to the shopping list for “${r.name}”`);
   render();
   toast(n ? `Added ${n} to your shopping list.` : "Already on your shopping list.");
+}
+
+// How much, in the person's measurements: "about 1 lb", "3", "400 g", or what they wrote ("1 bunch")
+function shopAmountText(i) {
+  if (i.qty) return typeof showQty === "function" ? showQty(i.qty) : i.qty;
+  return i.amount ? FFUnits.formatShopping(i.amount, unitSystem()) : "";
 }
 
 /* ---- The Shopping list screen ---- */
@@ -87,13 +114,22 @@ screens.shopping = () => {
   const list = state.shopping || [];
   const open = list.filter((i) => !i.checked);
   const done = list.filter((i) => i.checked);
-  const row = (i) => `
+  const row = (i) => state.shopEdit === i.id ? `
+    <div class="shop-row editing">
+      <div class="edit-fields">
+        <label>Item<input id="shopEditName" value="${escapeHtml(i.name)}"></label>
+        <label>Amount<input id="shopEditAmount" value="${escapeHtml(shopAmountText(i).replace(/^about /, ""))}" placeholder="${unitSystem() === "us" ? "e.g. 2, 1 lb, 2 cups" : "e.g. 2, 500 g, 1 l"}" onkeydown="if (event.key === 'Enter') saveShopEdit('${i.id}')"></label>
+        <div class="row"><button class="btn primary small" onclick="saveShopEdit('${i.id}')">Save</button>
+          <button class="btn ghost small" onclick="state.shopEdit = null; render()">Cancel</button></div>
+      </div>
+    </div>` : `
     <div class="shop-row ${i.checked ? "checked" : ""}">
       <button class="shop-check" role="checkbox" aria-checked="${i.checked}" aria-label="${i.checked ? "Bought" : "Not bought yet"}: ${escapeHtml(i.name)}" onclick="toggleShopping('${i.id}')">${i.checked ? icon("check") : ""}</button>
       <div class="shop-main" onclick="toggleShopping('${i.id}')">
-        <div class="shop-name">${escapeHtml(i.name)}${i.qty ? ` <span class="qty">· ${escapeHtml(i.qty)}</span>` : ""}</div>
+        <div class="shop-name">${escapeHtml(i.name)}${shopAmountText(i) ? ` <span class="qty">· ${escapeHtml(shopAmountText(i))}</span>` : ""}</div>
         ${(i.for || []).length ? `<div class="shop-for">For ${escapeHtml(i.for.map((r) => r.name).join(", "))}</div>` : ""}
       </div>
+      ${i.checked ? "" : `<button class="icon-btn" aria-label="Edit ${escapeHtml(i.name)}" onclick="state.shopEdit = '${i.id}'; render()">${icon("pencil")}</button>`}
       <button class="icon-btn" aria-label="Remove ${escapeHtml(i.name)}" onclick="removeShopping('${i.id}')">${icon("x")}</button>
     </div>`;
   const groups = AISLES.map((a) => {
@@ -101,7 +137,7 @@ screens.shopping = () => {
     return items.length ? `<h4 class="group-title">${a}</h4>${items.map(row).join("")}` : "";
   }).join("");
   return `
-    <h2>Shopping list</h2>
+    <div class="list-head"><h2>Shopping list</h2>${typeof unitsToggle === "function" ? unitsToggle() : ""}</div>
     <p class="muted">${open.length ? `${open.length} thing${open.length === 1 ? "" : "s"} to buy.` : "Nothing to buy yet."} Tap an item when it's in your basket.</p>
     <div class="write-in shop-add">
       <input id="shopAdd" placeholder="Add an item, for example lemons" autocomplete="off" onkeydown="if (event.key === 'Enter') addShoppingTyped()">
@@ -120,13 +156,32 @@ function addShoppingTyped() {
   const input = document.getElementById("shopAdd");
   const text = (input ? input.value : "").trim();
   if (!text) return toast("Type an item first.");
-  // "2 lemons, milk" → two items
-  const n = addToShopping(text.split(/\s*,\s*/).filter(Boolean).map((name) => ({ name })), null);
+  // "2 lemons, milk 1 gallon" → two items, with amounts
+  const n = addToShopping(text.split(/\s*,\s*/).filter(Boolean).map((piece) => FFUnits.parseTyped(piece)), null);
   log("Shopping", `Typed into the shopping list: ${text}`);
   render();
   const again = document.getElementById("shopAdd");
   if (again) again.focus();
   if (!n) toast("Already on your list.");
+}
+
+function saveShopEdit(id) {
+  const item = (state.shopping || []).find((i) => i.id === id);
+  if (!item) return;
+  const name = ((document.getElementById("shopEditName") || {}).value || "").trim();
+  const amountText = ((document.getElementById("shopEditAmount") || {}).value || "").trim();
+  if (!name) return toast("Give the item a name.");
+  item.name = name.charAt(0).toUpperCase() + name.slice(1);
+  item.aisle = aisleFor(name);
+  const amount = amountText ? FFUnits.shoppingAmount(amountText) : null;
+  // A number or a measure ("2", "1 lb", "500 g") is kept as an amount, so it converts and adds up.
+  // Anything else stays as written ("1 bunch", "a big one").
+  const measured = amount && (amount.u !== "count" || /^[\d.,/½¼¾⅓⅔\s-]+$/.test(amountText));
+  item.amount = amount;
+  item.qty = measured ? "" : amountText;
+  state.shopEdit = null;
+  log("Shopping", `Edited “${item.name}”${amountText ? ` (${amountText})` : ""}`);
+  render();
 }
 
 function toggleShopping(id) {
@@ -166,7 +221,7 @@ function moveBoughtToKitchen() {
   for (const b of bought) {
     const slug = b.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "food";
     const category = KITCHEN_CATEGORY[b.aisle] || "Other";
-    const base = { id: `item-${slug}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, name: b.name, qty: b.qty || "some",
+    const base = { id: `item-${slug}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, name: b.name, qty: shopAmountText(b).replace(/^about /, "") || "some",
       canonical: FFFood.standardName(b.name), emoji: foodIcon(b.name, category), category, purchasedOn: today, highRisk: FFFood.isHighRisk(b.name),
       confidence: "Bought from your shopping list · typical range", status: "kept", source: "shopping" };
     if (category === "Pantry") {
@@ -190,7 +245,7 @@ async function shareShopping() {
   const open = shoppingOpen();
   const text = AISLES.map((a) => {
     const items = open.filter((i) => (i.aisle || "Other") === a);
-    return items.length ? `${a}\n${items.map((i) => `- ${i.name}${i.qty ? ` (${i.qty})` : ""}`).join("\n")}` : "";
+    return items.length ? `${a}\n${items.map((i) => `- ${i.name}${shopAmountText(i) ? ` (${shopAmountText(i)})` : ""}`).join("\n")}` : "";
   }).filter(Boolean).join("\n\n");
   const full = `Shopping list\n\n${text}`;
   try {

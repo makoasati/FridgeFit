@@ -270,7 +270,7 @@ test("the shopping list saves with the account, comes back on load, and keeps on
   ] });
   const me = await loadMe(store, alice, { limit: 40 });
   assert.equal(me.shopping.length, 2);
-  assert.deepEqual(me.shopping[0], { id: "b1", name: "Lemons", qty: "2", aisle: "Produce", for: [{ recipeId: "r1", name: "Tandoori chicken" }], checked: false, addedAt: null });
+  assert.deepEqual(me.shopping[0], { id: "b1", name: "Lemons", qty: "2", aisle: "Produce", amount: null, for: [{ recipeId: "r1", name: "Tandoori chicken" }], checked: false, addedAt: null });
   assert.equal(me.shopping[1].checked, true);
   assert.deepEqual((await loadMe(store, bob, { limit: 40 })).shopping, [], "someone else's list stays theirs");
 });

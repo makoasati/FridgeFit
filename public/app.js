@@ -449,6 +449,25 @@ function minutesTonight() {
   return { "15 min": 15, "30 min": 30, "45+ min": 45 }[state.prefs.time] || SIM.context.minutesTonight;
 }
 
+/* Measurements: "us" (cups, oz, lb, °F) or "metric" (g, ml, °C). Chosen in the quiz or on any recipe;
+   until then, US for browsers set to American English and metric everywhere else. */
+function unitSystem() {
+  if (state.prefs.units === "us" || state.prefs.units === "metric") return state.prefs.units;
+  return /^en-us$/i.test((navigator.language || "")) ? "us" : "metric";
+}
+function setUnits(system) {
+  state.prefs.units = system;
+  log("Setup", `Measurements: ${system === "us" ? "US (cups, oz, °F)" : "metric (g, ml, °C)"}`);
+  render();
+}
+const showQty = (qty) => (typeof FFUnits !== "undefined" ? FFUnits.formatAmount(qty, unitSystem()) : qty);
+function unitsToggle() {
+  const s = unitSystem();
+  return `<div class="seg" role="group" aria-label="Measurements">
+    <button class="${s === "us" ? "on" : ""}" aria-pressed="${s === "us"}" onclick="setUnits('us')">US</button>
+    <button class="${s === "metric" ? "on" : ""}" aria-pressed="${s === "metric"}" onclick="setUnits('metric')">Metric</button></div>`;
+}
+
 /* Main ingredients a recipe was counting on from the person's groceries that are now spoiled, missing or removed */
 function unavailableCount(recipeId) {
   return recipeById(recipeId).ingredients.filter((i) => !i.pantry && !i.optional && i.invId && !inventoryItem(i.invId)).length;
@@ -604,6 +623,8 @@ screens.quizPrefs = () => {
     <div class="quiz-block"><h4>Cooking skill</h4><div class="chips one-line">${single("skill", q.skills, "no-check")}</div></div>
     <div class="quiz-block"><h4>Time on weeknights</h4><div class="chips">${single("time", q.times)}</div></div>
     <div class="quiz-block"><h4>Weekly food budget</h4><div class="chips">${single("budget", q.budgets)}</div></div>
+    <div class="quiz-block"><h4>Measurements</h4><p class="hint">How recipe amounts and oven temperatures are shown. You can switch on any recipe.</p>
+      <div class="chips">${chip("US (cups, oz, °F)", unitSystem() === "us", "setUnits('us')")}${chip("Metric (g, ml, °C)", unitSystem() === "metric", "setUnits('metric')")}</div></div>
 
     <button class="btn primary block" onclick="finishPrefs()">Continue</button>`;
 };
@@ -1021,7 +1042,7 @@ screens.recipe = () => {
     ${rv.notice ? `<div class="notice">${rv.notice}</div>` : ""}
     ${freshnessCard(id)}
 
-    <div class="list-head"><h3>Ingredients</h3><span class="muted small-text">${onHand} of ${ings.length} on hand</span></div>
+    <div class="list-head"><h3>Ingredients</h3><span class="muted small-text">${onHand} of ${ings.length} on hand</span>${unitsToggle()}</div>
     <div class="ing-list">${ings.map((ing) => ingredientRow(id, ing)).join("")}</div>
     <p class="muted small-text">Pantry staples are assumed on hand. Missing something? Tap Missing or Swap.</p>
     ${typeof shoppingButton === "function" ? shoppingButton(id) : ""}
@@ -1095,7 +1116,7 @@ function ingredientRow(recipeId, ing) {
     <div class="ing ${have ? "" : "is-missing"} ${state.review.swapFor === ing.key ? "open" : ""}">
       <div class="ing-row">
         <div class="ing-main">
-          <div class="ing-name">${escapeHtml(ing.name)} <span class="qty">· ${escapeHtml(ing.qty)}</span></div>
+          <div class="ing-name">${escapeHtml(ing.name)} <span class="qty">· ${escapeHtml(showQty(ing.qty))}</span></div>
           ${status}${swapped}
         </div>
         <div class="ing-actions">
@@ -1154,14 +1175,15 @@ screens.cook = () => {
       <button class="btn primary" onclick="${last ? "cookDone()" : "cookNext()"}">${last ? "Done" : "Next step"}</button>
     </div>
     <details class="ing-summary"><summary>Ingredients for this recipe</summary>
-      <ul>${currentIngredients(c.recipeId).map((i) => `<li class="${i.leftOut ? "struck" : ""}">${escapeHtml(i.name)} · ${escapeHtml(i.qty)}${i.swappedFrom ? ` <span class="muted">(instead of ${escapeHtml(i.swappedFrom.toLowerCase())})</span>` : ""}${i.leftOut ? " (left out)" : ""}</li>`).join("")}</ul>
+      <ul>${currentIngredients(c.recipeId).map((i) => `<li class="${i.leftOut ? "struck" : ""}">${escapeHtml(i.name)} · ${escapeHtml(showQty(i.qty))}${i.swappedFrom ? ` <span class="muted">(instead of ${escapeHtml(i.swappedFrom.toLowerCase())})</span>` : ""}${i.leftOut ? " (left out)" : ""}</li>`).join("")}</ul>
     </details>`;
 };
 
 /* Fill {placeholders} in a step with the current ingredient names; highlight anything changed */
 function stepText(recipeId, template) {
   const ings = currentIngredients(recipeId);
-  const html = escapeHtml(template);
+  // Temperatures and amounts also in the person's measurements: "180C (350°F)"
+  const html = escapeHtml(typeof FFUnits !== "undefined" ? FFUnits.convertText(template, unitSystem()) : template);
   // Catalog recipes have plain steps: show swaps by replacing the original ingredient's name in the text
   if (!/\{\w+\}/.test(template)) {
     const escRe = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
