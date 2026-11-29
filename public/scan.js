@@ -2,7 +2,7 @@
  * FridgeFit: adding groceries with the real AI
  * --------------------------------------------
  * Three ways in, one review screen:
- *   - Snap or upload a receipt  -> /api/receipt  (AI reads every line)
+ *   - Add a receipt: photo or screenshot -> /api/receipt, or pasted text -> /api/receipt-text
  *   - Snap your fridge or pantry -> /api/photo   (AI lists what it sees, marks what it can't tell with "?")
  *   - Connect Gmail              -> /api/gmail/* (read-only; AI reads grocery receipt and order emails)
  * Anything the AI can't identify becomes a question the user answers by tapping a guess, typing, or speaking.
@@ -39,7 +39,7 @@ function snapReceipt() {
     log("Setup", "Chose: Snap a receipt (sample receipt, simulated)");
     return go("receipt");
   }
-  log("Setup", "Chose: Snap or upload a receipt (real AI)");
+  log("Setup", "Chose: Add a receipt, photo or screenshot (real AI)");
   state.scan = newScan("receipt");
   go("receiptPhoto");
 }
@@ -57,7 +57,7 @@ function snapFridge() {
 
 /* Paste a receipt or order email: works for everyone, no Gmail access needed */
 function pasteReceipt() {
-  log("Setup", "Chose: Paste a receipt email (real AI)");
+  log("Setup", "Chose: Add a receipt, pasted text (real AI)");
   state.scan = newScan("paste");
   go("pasteReceipt");
 }
@@ -67,8 +67,8 @@ screens.pasteReceipt = () => {
   const reading = s.stage === "reading";
   return `
     ${setupProgress(4)}
-    <h2>Paste a receipt email</h2>
-    <p class="muted">Open an order confirmation or e-receipt (Instacart, Walmart, Whole Foods, Amazon Fresh…), select all, copy, and paste it here. We'll pick out the perishables.</p>
+    <h2>Paste a receipt</h2>
+    <p class="muted">Open an order confirmation, e-receipt or order page (Instacart, Walmart, Whole Foods, Amazon Fresh…), select all, copy, and paste it here. We'll pick out the perishables.</p>
     ${s.error ? `<div class="notice warn">${escapeHtml(s.error)}</div>` : ""}
     <textarea id="pasteBox" class="paste-box" rows="10" placeholder="Paste the email here" ${reading ? "disabled" : ""}
       oninput="state.scan.text = this.value">${escapeHtml(s.text || "")}</textarea>
@@ -76,7 +76,7 @@ screens.pasteReceipt = () => {
     ${reading
       ? `<div class="loading-card"><div class="spinner"></div><span>Reading your receipt…</span></div>`
       : `<button class="btn primary block" onclick="readPastedReceipt()">Find my groceries</button>`}
-    ${reading ? "" : backLink()}`;
+    ${reading ? "" : `<button class="link" onclick="snapReceipt()">Use a photo or screenshot instead</button>${backLink()}`}`;
 };
 
 async function readPastedReceipt() {
@@ -146,7 +146,7 @@ function photoButtons(primary) {
     <label class="btn ${primary ? "primary" : "ghost"} block photo-pick">${icon("camera")}Take a photo
       <input type="file" accept="image/*" capture="environment" onchange="pickScanPhoto(this)" hidden>
     </label>
-    <label class="btn ghost block photo-pick">${icon("image")}Upload a photo
+    <label class="btn ghost block photo-pick">${icon("image")}${state.screen === "receiptPhoto" ? "Upload a photo or screenshot" : "Upload a photo"}
       <input type="file" accept="image/*" onchange="pickScanPhoto(this)" hidden>
     </label>`;
 }
@@ -185,16 +185,16 @@ const backLink = () => state.inventory.length
   : `<button class="link" onclick="go('addGroceries')">Choose another way</button>`;
 
 screens.receiptPhoto = () => photoScreen({
-  title: "Snap or upload a receipt",
-  intro: "We'll read every line and keep the perishables. If a line is too abbreviated to tell, we'll ask you.",
+  title: "Add a receipt",
+  intro: "Take a photo of a paper receipt, or upload a screenshot of an order email or app (Instacart, Walmart, Amazon Fresh…). We'll read every line and keep the perishables. If a line is too abbreviated to tell, we'll ask you.",
   notes: [
     ["jar", "Pantry items are saved without an expiry.", "Rice, oil, spices and other shelf-stable food go in your Pantry list, so recipes know you have them."],
     ["hourglass", "Freshness is an estimate.", "We count from the purchase date and show a range, never an exact date."],
   ],
-  tips: ["Lay the receipt flat in good light.", "Get the whole receipt in the frame, top to bottom.", "A long receipt is fine as one photo."],
+  tips: ["Paper receipt: lay it flat in good light, top to bottom in the frame. A long receipt is fine as one photo.", "Screenshot: include the item list. For a long order, add one screenshot, then \"Add another receipt\" for the rest."],
   findLabel: "Read my receipt",
   readingText: "Reading your receipt…",
-  altLink: `${backLink()}<button class="link" onclick="go('receipt')">Try the sample receipt instead</button>`,
+  altLink: `<button class="btn ghost block" onclick="pasteReceipt()">${icon("clipboard")}Paste the receipt text instead</button>${backLink()}${BACKEND.mode === "real" ? "" : `<button class="link" onclick="go('receipt')">Try the sample receipt instead</button>`}`,
 });
 
 screens.fridgePhoto = () => photoScreen({

@@ -215,7 +215,7 @@ export async function detectPhotoItems(image, config) {
 
 /* ---------------------- 3. receipt photo or email ---------------------- */
 
-export const RECEIPT_PROMPT = `You read grocery receipts and online grocery orders for FridgeFit, an app that tracks the perishable food people buy so it can suggest recipes before the food goes bad. The receipt comes either as a photo or as the text of an email.
+export const RECEIPT_PROMPT = `You read grocery receipts and online grocery orders for FridgeFit, an app that tracks the perishable food people buy so it can suggest recipes before the food goes bad. The receipt comes as a photo of a paper receipt, a screenshot of an order email or a store app, or pasted text. Screenshots may show only part of a long order: read what's there and don't invent the rest.
 
 List every purchased item. Skip totals, subtotals, tax, payment, savings, loyalty points, delivery fees and ads. For each item line:
 - raw: the line as printed (for emails, the item name as written).

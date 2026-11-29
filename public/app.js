@@ -665,8 +665,10 @@ screens.quizTaste = () => {
 /* ---- Step 1d: Add groceries (receipt first, fridge photo optional) ---- */
 /* "Add your groceries" is a hub: after each receipt, photo or Gmail scan the user comes back here,
    sees what each source added, and can add another source before reviewing the full list. */
-function sourceCard({ key, icon, title, hint, onclick, badge }) {
-  const done = (state.sourcesDone || {})[key];
+function sourceCard({ key, keys, icon, title, hint, onclick, badge }) {
+  // One card can stand for several ways in (a receipt photo, screenshot or pasted text)
+  const parts = (keys || [key]).map((k) => (state.sourcesDone || {})[k]).filter(Boolean);
+  const done = parts.length ? { items: parts.reduce((n, p) => n + (p.items || 0), 0), note: parts.map((p) => p.note).join(" ") } : null;
   const status = done ? `<span class="badge done">${done.items} added</span>` : badge ? `<span class="badge ${badge.cls}">${badge.text}</span>` : "";
   return `
   <button class="option-card ${done ? "is-done" : ""}" onclick="${onclick}">
@@ -684,19 +686,16 @@ screens.addGroceries = () => {
   <h2>Add your groceries</h2>
   <p class="muted">${count
     ? "Add from as many places as you like. Each one fills in what the others missed."
-    : `We track expiry dates for perishables (produce, meat, dairy). ${SIM.pantryNote}`}</p>
+    : `We estimate how long your perishables (produce, meat, dairy) stay good. ${SIM.pantryNote}`}</p>
   ${photoSummary()}
-  ${sourceCard({ key: "receipt", icon: "receipt", onclick: "snapReceipt()",
-    title: { first: "Snap or upload a receipt", again: "Add another receipt" },
-    hint: real ? "AI reads every line. Fastest way to start." : "Fastest way to start. Uses a sample receipt in this prototype.",
+  ${sourceCard({ key: "receipt", keys: ["receipt", "paste"], icon: "receipt", onclick: "snapReceipt()",
+    title: { first: "Add a receipt", again: "Add another receipt" },
+    hint: real ? "A photo of a paper receipt, a screenshot of an order email or app, or paste the text. AI reads every line." : "Fastest way to start. Uses a sample receipt in this prototype.",
     badge: count ? null : { cls: "", text: "Recommended" } })}
   ${sourceCard({ key: "photo", icon: "camera", onclick: "snapFridge()",
     title: { first: "Snap your fridge or pantry", again: "Add another photo" },
     hint: real ? "Catches food that isn't on a receipt. AI asks about anything it can't tell." : "Optional extra, not required.",
     badge: real ? null : { cls: "light", text: "Optional" } })}
-  ${real ? sourceCard({ key: "paste", icon: "clipboard", onclick: "pasteReceipt()",
-    title: { first: "Paste a receipt email", again: "Paste another email" },
-    hint: "Copy an order confirmation or e-receipt and paste it. Nothing to connect." }) : ""}
   ${typeof emailSourceCards === "function" ? emailSourceCards(real) : ""}
   ${!real || GMAIL.allowed ? sourceCard({ key: "email", icon: "mail", onclick: "connectEmail()",
     title: { first: "Connect Gmail", again: "Scan Gmail again" },

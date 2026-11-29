@@ -26,9 +26,8 @@ screens.help = () => {
     ${step("2. Add your groceries", `
       <p>Choose whichever is easiest. You always review the list before it's saved.</p>
       <ol>
-        <li><b>Snap a receipt</b>: take a photo of a paper receipt, or upload a screenshot of one.</li>
+        <li><b>Add a receipt</b>: a photo of a paper receipt, a screenshot of an order email or app, or paste the receipt text.</li>
         <li><b>Snap your fridge</b>: a photo of your open fridge or pantry shelf. FridgeFit lists what it can see.</li>
-        <li><b>Paste a receipt email</b>: copy the text of an online order or e-receipt and paste it in.</li>
         ${forward ? `<li><b>Forward receipt emails</b> to <code>${escapeHtml(FORWARD.address)}</code> (see below).</li>` : ""}
         ${outlook ? `<li><b>Connect Outlook</b>: FridgeFit reads only grocery receipts and orders from the last 3 weeks, read-only.</li>` : ""}
         <li><b>Type them in</b>: add or fix any item by hand.</li>
