@@ -546,6 +546,7 @@ function expiringNames() {
 
 /* Replace the home list and log every recipe shown, with its context */
 function showRecipes(list, { mode, title, subtitle, why }) {
+  list = sortBySpoilageThenMatch(list.filter((e) => recipeById(e.recipeId)));   // food going off first, then best match
   Object.assign(state.home, { list, mode, title, subtitle, highlight: null });
   // Remember where each shown recipe came from, so a cooked meal can be linked to its recommendation
   state.recFrom = state.recFrom || {};
@@ -984,21 +985,60 @@ function recipeThumb(r, cls) {
     : `<div class="${cls}">${cuisineLabel(r)}</div>`;
 }
 
-// The foods from your kitchen a recipe uses, as short points ("Ciabatta", "Cherry tomatoes"),
-// most urgent first. Falls back to the reason text when it uses none of your food.
-function foodPoints(entry, max = 4) {
-  const order = { urgent: 0, soon: 1, week: 2, long: 3 };
+const URGENCY_ORDER = { urgent: 0, soon: 1, week: 2, long: 3 };
+
+// The kitchen items a recipe uses, most urgent first
+function kitchenItemsFor(recipeId) {
   const seen = new Set();
-  const items = currentIngredients(entry.recipeId).map((i) => inventoryItem(i.invId)).filter(Boolean)
+  return currentIngredients(recipeId).map((i) => inventoryItem(i.invId)).filter(Boolean)
     .filter((it) => !seen.has(it.id) && seen.add(it.id))
-    .sort((a, b) => (order[a.urgency] ?? 2) - (order[b.urgency] ?? 2));
-  if (!items.length) return `<div class="reason">${escapeHtml(displayReason(entry))}</div>`;
-  const shown = items.slice(0, max).map((it) => {
-    const soon = it.urgency === "urgent" || it.urgency === "soon";
-    return `<li class="${soon ? "soon" : ""}"${soon ? ' title="Use soon"' : ""}>${escapeHtml(it.name)}</li>`;
-  });
-  if (items.length > max) shown.push(`<li class="more">+${items.length - max} more</li>`);
-  return `<ul class="food-points" aria-label="Uses from your kitchen">${shown.join("")}</ul>`;
+    .sort((a, b) => (URGENCY_ORDER[a.urgency] ?? 2) - (URGENCY_ORDER[b.urgency] ?? 2));
+}
+
+// "1–2d" from an item's freshness, for the little timeline next to each ingredient
+function itemTimeline(it) {
+  if (it.pantryItem) return "pantry";
+  if (it.pastLife) return "check it";
+  const m = /(\d+)\s*to\s*(\d+)\s*days?/i.exec(it.freshness || "") || /(\d+)\s*days?/i.exec(it.freshness || "");
+  if (!m) return it.urgency === "urgent" ? "use now" : it.urgency === "soon" ? "a few days" : "";
+  return m[2] ? `${m[1]}–${m[2]}d` : `${m[1]}d`;
+}
+
+// Just the ingredients: each kitchen item with a colored dot and how long it has
+// (red: use now, orange: in a few days, green: a week or more, grey: pantry), then what you'd need to buy.
+function foodPoints(entry, max = 4) {
+  const items = kitchenItemsFor(entry.recipeId);
+  const toBuy = currentIngredients(entry.recipeId).filter((i) => !i.pantry && !i.leftOut && !i.swappedFrom && (i.markedMissing || !inventoryItem(i.invId))).length;
+  const chip = (it) => {
+    const level = it.pantryItem ? "pantry" : it.pastLife ? "urgent" : it.urgency || "week";
+    const when = itemTimeline(it);
+    return `<li class="fp ${level}" title="${escapeHtml(it.freshness || "")}"><span class="fp-dot"></span>${escapeHtml(it.name)}${when ? `<span class="fp-when">${escapeHtml(when)}</span>` : ""}</li>`;
+  };
+  const shown = items.slice(0, max).map(chip);
+  if (items.length > max) shown.push(`<li class="fp more">+${items.length - max} more</li>`);
+  if (toBuy) shown.push(`<li class="fp buy">+${toBuy} to buy</li>`);
+  return shown.length ? `<ul class="food-points" aria-label="Ingredients from your kitchen">${shown.join("")}</ul>` : "";
+}
+
+// Colored time and match badges: green fits / mostly have it, amber close, red over / mostly missing
+function statBadges(r) {
+  const tonight = minutesTonight();
+  const t = !r.minutes ? "" : r.minutes <= tonight ? "good" : r.minutes <= tonight + 15 ? "mid" : "bad";
+  const pct = matchPercent(r.id);
+  const m = pct >= 75 ? "good" : pct >= 40 ? "mid" : "bad";
+  return `
+    <span class="stat ${t}" title="${r.minutes <= tonight ? "Fits your time tonight" : "Longer than your time tonight"}">${icon("clock", "sm")}${r.minutes} min</span>
+    <span class="stat ${m}" title="Share of ingredients you have">${icon("check", "sm")}${pct}% match</span>
+    <span class="stat plain">${icon("gauge", "sm")}${escapeHtml(r.difficulty || "")}</span>`;
+}
+
+// Spoilage first, then match: recipes using the food that's going off soonest come to the top
+function spoilageScore(recipeId) {
+  const w = { urgent: 3, soon: 2, week: 0.5, long: 0 };
+  return kitchenItemsFor(recipeId).reduce((s, it) => s + (it.pantryItem ? 0 : it.pastLife ? 3 : w[it.urgency] ?? 0), 0);
+}
+function sortBySpoilageThenMatch(list) {
+  return [...list].sort((a, b) => spoilageScore(b.recipeId) - spoilageScore(a.recipeId) || matchPercent(b.recipeId) - matchPercent(a.recipeId));
 }
 
 function recipeCard(entry) {
@@ -1013,11 +1053,7 @@ function recipeCard(entry) {
       <div class="recipe-body">
         <div class="recipe-name">${escapeHtml(r.name)}</div>
         ${foodPoints(entry)}
-        <div class="recipe-stats">
-          <span>${icon("clock", "sm")}${r.minutes} min</span>
-          <span>${icon("gauge", "sm")}${r.difficulty}</span>
-          <span>${matchPercent(r.id)}% match</span>
-        </div>
+        <div class="recipe-stats">${statBadges(r)}</div>
         ${meta ? `<div class="predicted">${meta}</div>` : ""}
       </div>
     </div>`;

@@ -700,3 +700,25 @@ label.btn { cursor: pointer; }
 .seg { display: inline-flex; border: 1px solid var(--line-2); border-radius: 999px; padding: 2px; background: var(--surface); }
 .seg button { border: 0; background: transparent; font: inherit; font-size: 12.5px; font-weight: 500; color: var(--ink-2); padding: 4px 10px; border-radius: 999px; cursor: pointer; }
 .seg button.on { background: var(--accent); color: #fff; }
+
+/* Recipe cards: ingredients with a freshness timeline, and colored time / match badges */
+.food-points { list-style: none; margin: 4px 0 2px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.food-points li.fp { position: static; display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px 4px 8px; border-radius: 999px; font-size: 13px; line-height: 1.3; background: var(--sunk, #F1EFEA); color: var(--ink); font-weight: 500; }
+.food-points li.fp::before { display: none; }
+.fp-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--line-2); }
+.fp-when { font-size: 11.5px; font-weight: 600; opacity: 0.9; }
+.food-points li.fp.urgent { background: #FBE5DF; color: #9A2E12; }
+.food-points li.fp.urgent .fp-dot { background: #C2410C; }
+.food-points li.fp.soon { background: #FDF0DD; color: #8A4B0B; }
+.food-points li.fp.soon .fp-dot { background: #E08A1E; }
+.food-points li.fp.week, .food-points li.fp.long { background: #E8F1EA; color: #2F5E40; }
+.food-points li.fp.week .fp-dot, .food-points li.fp.long .fp-dot { background: #4C9A68; }
+.food-points li.fp.pantry .fp-dot { background: #A9A59C; }
+.food-points li.fp.more, .food-points li.fp.buy { background: transparent; color: var(--ink-3); font-weight: 500; padding-left: 2px; }
+.recipe-stats { gap: 6px; margin-top: 6px; }
+.stat { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--sunk, #F1EFEA); color: var(--ink-2); }
+.stat .ic { width: 13px; height: 13px; }
+.stat.good { background: #E8F1EA; color: #2F5E40; }
+.stat.mid { background: #FDF0DD; color: #8A4B0B; }
+.stat.bad { background: #FBE5DF; color: #9A2E12; }
+.stat.plain { background: transparent; color: var(--ink-3); font-weight: 500; padding-left: 2px; }
