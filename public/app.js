@@ -376,6 +376,12 @@ function cuisineLabel(r) {
 }
 
 function go(screen) {
+  if (screen === "home" && state.home.stale) {          // just cooked: fresh picks without that dish
+    state.home.stale = false;
+    Object.assign(state.home, { query: "", chip: null });
+    state.screen = screen;
+    showTonight("Back to tonight (after cooking)");
+  }
   state.screen = screen;
   document.getElementById("toast").classList.remove("show");
   render({ scrollTop: true });
@@ -733,16 +739,19 @@ screens.receipt = () => {
 screens.perishables = () => {
   const groups = ["Produce", "Meat", "Dairy", "Other", "Pantry"];
   const body = groups.map((g) => {
-    const items = state.inventory.filter((i) => i.category === g);
+    // Only food that's still in the kitchen: used, gone-bad and gone items drop off the list
+    const items = state.inventory.filter((i) => i.category === g && inventoryItem(i.id));
     if (!items.length) return "";
     return `<h4 class="group-title">${g}</h4>` + items.map(perishableRow).join("");
   }).join("");
+  const usedUp = state.inventory.filter((i) => i.status === "used").map((i) => i.name);
   return `
     ${setupProgress(5)}
     <h2>${state.setupDone ? "Kitchen" : "Your perishables"}</h2>
     <p class="muted">Freshness is an estimate. Confirm, correct, or remove anything that's off.</p>
     ${state.setupDone ? "" : expectationCard("estimate")}
     ${body || `<p class="muted center">No perishables left. Add groceries to get suggestions.</p>`}
+    ${usedUp.length ? `<p class="small-text muted">Used in your cooking: ${escapeHtml(usedUp.join(", "))}</p>` : ""}
     ${addItemForm()}
     ${BACKEND.mode === "real" ? `<button class="btn ghost block" onclick="go('addGroceries')">${icon("receipt")}Add from a receipt, photo or email</button>` : ""}
     <div class="note-card">${icon("jar")}<span>${SIM.pantryNote}</span></div>
@@ -1211,13 +1220,17 @@ screens.wrapUp = () => {
     <div class="done-hero"><div class="done-check">${icon("check")}</div><h1>${w.title}</h1></div>
     <div class="used-card">${used}</div>
     ${c.wentBad.length ? `<div class="notice warn">${escapeHtml((c.lastIssueLeftOut ? w.spoiledNoteLeftOut : w.spoiledNote).replace("{items}", list(c.wentBad)))}</div>` : ""}
-    <div class="meal-photo ${r.image ? "photo" : ""}" ${r.image ? `style="background-image:url('${escapeHtml(r.image)}')"` : ""}>
-      ${r.image ? "" : cuisineLabel(r)}
-      ${c.photo ? `<div class="photo-caption">${icon("camera", "sm")} ${w.photoAdded}</div>` : ""}
-    </div>
+    ${(() => {
+      const img = c.photoUrl || r.image;               // their own photo replaces the stock picture
+      return `<div class="meal-photo ${img ? "photo" : ""}" ${img ? `style="background-image:url('${escapeHtml(img)}')"` : ""}>
+      ${img ? "" : cuisineLabel(r)}
+      ${c.photoUrl ? `<div class="photo-caption">${icon("camera", "sm")} Your photo. It stays on this device and isn't uploaded.</div>` : ""}
+    </div>`;
+    })()}
     <div class="meal-name">${escapeHtml(r.name)}${swaps.length ? `<small>With your changes: ${swaps.map((i) => i.leftOut ? `no ${escapeHtml(i.swappedFrom.toLowerCase())}` : `${escapeHtml(i.name.toLowerCase())} instead of ${escapeHtml(i.swappedFrom.toLowerCase())}`).join("; ")}</small>` : ""}</div>
     <div class="row">
-      <button class="btn ${c.photo ? "soft" : "ghost"}" onclick="addPhoto()" ${c.photo ? "disabled" : ""}>${icon("camera")}${c.photo ? "Photo added" : w.photoButton}</button>
+      <label class="btn ${c.photoUrl ? "soft" : "ghost"}">${icon("camera")}${c.photoUrl ? "Change photo" : w.photoButton}
+        <input type="file" accept="image/*" capture="environment" hidden onchange="addPhoto(this)"></label>
       <button class="btn ${c.saved ? "soft" : "primary"}" onclick="saveToCookbook()" ${c.saved ? "disabled" : ""}>${icon("book")}${c.saved ? "Saved" : w.cookbookButton}</button>
     </div>
     ${c.saved ? `<div class="notice ok">${w.cookbookSaved}</div>` : ""}
@@ -1496,7 +1509,8 @@ function removeItem(id) {
 function savePerishables() {
   state.setupDone = true;
   state.tonight = null;                        // the list changed: pick tonight's recipes again
-  state.inventory.forEach((i) => { if (i.status === "detected") i.status = "confirmed"; });
+  // Saving the list keeps what wasn't removed, but only items tapped ✓ (or corrected) say "Confirmed by you"
+  state.inventory.forEach((i) => { if (i.status === "detected") i.status = "kept"; });
   log("Setup", `Setup complete. Saved preferences and ${state.inventory.length} perishables: ${state.inventory.map((i) => `${i.name} (${i.freshness})`).join("; ")}`);
   showTonight("Home opened");
   go("home");
@@ -1996,6 +2010,11 @@ function cookDone() {
   log("Inventory", `Deducted used ingredients: ${unique.map((i) => i.name).join(", ") || "none"}`);
   log("AI", `Completion summary: used before they went bad: ${c.usedBeforeBad.join(", ") || "none"}${c.wentBad.length ? `; went bad: ${c.wentBad.join(", ")}` : ""}`);
   c.usedItems = unique.map((i) => ({ id: i.id, name: i.name, emoji: i.emoji, urgency: i.urgency }));
+  // Tonight's list is out of date now: the dish is cooked and its food is used. Whichever way the
+  // person gets back to Tonight (button or tab bar), it reloads once without them.
+  if (BACKEND.available) state.recentlyCooked = [c.recipeId, ...(state.recentlyCooked || []).filter((x) => x !== c.recipeId)].slice(0, 10);
+  state.tonight = null;
+  state.home.stale = true;
   if (BACKEND.available && BACKEND.signedIn) saveMeal();
   go("wrapUp");
 }
@@ -2013,6 +2032,11 @@ async function saveMeal() {
     const data = await res.json();
     if (res.ok) c.mealId = data.id;
   } catch {}
+  // Progress, learning and the follow-up all come from history: refresh it now the meal is saved
+  try {
+    const res = await apiFetch(`/api/history?${dayQuery()}`);
+    if (res.ok && typeof applyHistory === "function") applyHistory(await res.json());
+  } catch {}
 }
 
 async function patchMeal(mealId, body) {
@@ -2024,10 +2048,16 @@ async function patchMeal(mealId, body) {
 }
 
 /* Step 6: wrap up */
-function addPhoto() {
+// A photo of the meal, shown on the wrap-up screen only. Kept in the browser, never uploaded
+// (the privacy policy promises no photo storage).
+function addPhoto(input) {
+  const file = input && input.files && input.files[0];
+  if (!file) return;
+  if (!/^image\//.test(file.type)) return toast("That isn't a photo. Try another file.");
+  if (state.cook.photoUrl) URL.revokeObjectURL(state.cook.photoUrl);
+  state.cook.photoUrl = URL.createObjectURL(file);
   state.cook.photo = true;
-  log("Cooking", "Added a photo of the meal (simulated)");
-  if (state.cook.saved) updateCookbookEntry();
+  log("Cooking", "Added a photo of the meal (kept on this device)");
   render();
 }
 
@@ -2309,6 +2339,7 @@ function keepCooking() {
   if (id && BACKEND.available) state.recentlyCooked = [id, ...(state.recentlyCooked || []).filter((x) => x !== id)].slice(0, 10);
   else if (id && !state.rejected.includes(id)) state.rejected.push(id);
   state.tonight = null;
+  state.home.stale = false;                             // reloading here, so go("home") mustn't reload again
   state.home.query = "";
   state.home.chip = null;
   log("Progress", "Tapped “Keep cooking”: returned to tonight's suggested recipes");

@@ -677,3 +677,5 @@ a.btn.block { display: flex; }
 .phone.dark .screen-inner { min-height: 100%; }
 .phone.dark .btn.issue, .phone.dark .issue-sheet { margin-top: auto; }
 @media (max-width: 900px) { .log-toggle { bottom: 92px; } }
+
+label.btn { cursor: pointer; }
