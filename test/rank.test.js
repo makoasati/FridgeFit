@@ -156,3 +156,17 @@ test("the time of day changes what comes first: breakfast dishes in the morning,
   const longOne = { ...stew, id: "l", minutes: 60 };
   assert.ok(sc(longOne, "late") < sc(stew, "late"), "late at night, quicker wins");
 });
+
+test("grouped cuisine picks match the catalog's country names", async () => {
+  const rank = await import("../lib/rank.js");
+  const likes = (pick, cuisine) => rank.likesCuisine({ cuisines: [pick] }, cuisine);
+  assert.equal(likes("East & Southeast Asian", "Thai"), true);
+  assert.equal(likes("East & Southeast Asian", "Japanese"), true);
+  assert.equal(likes("Middle Eastern", "Saudi Arabian"), true);
+  assert.equal(likes("Indian", "India"), true);
+  assert.equal(likes("French", "France"), true);
+  assert.equal(likes("Latin American", "Argentina"), true);
+  assert.equal(likes("Mexican", "Thai"), false);
+  assert.equal(likes("Asian", "Chinese"), true, "older saved picks still work");
+  assert.equal(likes("Peruvian", "Peruvian"), true, "typed-in cuisines match by name");
+});

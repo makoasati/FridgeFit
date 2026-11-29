@@ -623,8 +623,7 @@ screens.quizPrefs = () => {
     <h2>Tell us your preferences</h2>
     <p class="muted">Tap all that apply. You can change these later.</p>
 
-    <div class="quiz-block"><h4>Cuisines you like</h4><div class="chips">${multi("cuisines", sorted("cuisines"))}</div>
-      ${writeIn("cuisines", "Another cuisine? Type it")}</div>
+    <div class="quiz-block"><h4>Cuisines you like</h4><p class="hint">Tap all that apply.</p>${cuisinePicker()}</div>
     <div class="quiz-block"><h4>Dislikes <span class="optional">Optional</span></h4>
       <p class="hint">Foods you'd rather not see in recipes. Add as many as you like, or none.</p>
       ${tagPicker("dislikes", "Start typing, for example mushrooms")}
@@ -1362,12 +1361,52 @@ function toggleMulti(field, value) {
 }
 
 /* Write in a cuisine or allergy that isn't on the list. It's added as a chip and selected. */
+/* Cuisines: the mockup's nine as icon tiles; "More cuisines" as small chips that become tiles
+   when picked; anything typed in becomes a tile too. Selected tiles get the green border,
+   tint and check, whichever way they were added. */
+const CUISINE_ICONS = {
+  Caribbean: '<path d="M4 16c5 1 11-3 14-9l2 1c-1 7-7 12-13 12-2 0-3-2-3-4Z"/><path d="M8 17c4-1 8-4 10-8"/>',
+  "East & Southeast Asian": '<path d="M3 12h18a9 8 0 0 1-18 0Zm4 8h10m-6-8 6-8m-2 8 6-8"/>',
+  Ethiopian: '<ellipse cx="12" cy="15" rx="9" ry="5"/><path d="M4 14 13 6l5 4-7 6H8m6-5h.01m-4 1h.01"/>',
+  French: '<path d="M3 16c0-6 4-10 9-10s9 4 9 10l-3 2-3-3H9l-3 3-3-2Zm4-7 2 6m4-9 2 9m2-7 1 5"/>',
+  Indian: '<path d="M5 12h14v2a7 6 0 0 1-14 0v-2Zm0 2H2m17 0h3M9 8c-2-2 2-2 0-4m6 4c-2-2 2-2 0-4"/>',
+  Italian: '<path d="m4 20 5-16a17 17 0 0 1 11 11L4 20ZM8 8a13 13 0 0 1 8 8"/><circle cx="11" cy="13" r="1"/>',
+  Mediterranean: '<path d="M4 20 20 4m-7 7c-2-5 0-7 5-7-1 4-2 6-5 7Zm-3 4c-4-1-6 0-5 3s4 0 5-3Zm3-2c4-2 6-1 7 2-4 2-6 1-7-2Z"/>',
+  Mexican: '<path d="M3 18h18a9 9 0 0 0-18 0Zm2-6c1-4 4-4 5-4 2-3 5-2 6 0 2 0 4 1 4 4M9 14h.01m6 0h.01"/>',
+  "Middle Eastern": '<path d="M8 20 20 8c1-2-4-6-6-5L4 14m12-2-4 4"/><ellipse cx="7" cy="17" rx="4" ry="3" transform="rotate(45 7 17)"/><path d="M6 16h.01M8 18h.01"/>',
+};
+const CUISINE_BOWL = '<path d="M3 12h18a9 8 0 0 1-18 0Zm5 8h8"/>';   // any other cuisine
+
+function cuisinePicker() {
+  const picked = state.prefs.cuisines || [];
+  const main = SIM.quiz.cuisines;
+  const more = SIM.quiz.moreCuisines || [];
+  // Tiles: the nine, then anything else they've picked (from More or typed in), in the order picked
+  const extraTiles = picked.filter((c) => !main.includes(c));
+  const quote = (o) => o.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/"/g, "&quot;");
+  const tile = (name) => {
+    const on = picked.includes(name);
+    return `<button type="button" class="ctile ${on ? "on" : ""}" aria-pressed="${on}" onclick="toggleMulti('cuisines', '${quote(name)}')">
+      <svg viewBox="0 0 24 24" aria-hidden="true">${CUISINE_ICONS[name] || CUISINE_BOWL}</svg><span>${escapeHtml(name)}</span></button>`;
+  };
+  const moreLeft = more.filter((c) => !picked.includes(c));
+  return `
+    <div class="cuisine-grid">${[...main, ...extraTiles].map(tile).join("")}</div>
+    ${moreLeft.length ? `<div class="more-cuisines"><span class="small-text muted">More cuisines</span>
+      <div class="chips">${moreLeft.map((c) => `<button type="button" class="chip small" onclick="toggleMulti('cuisines', '${quote(c)}')">+ ${escapeHtml(c)}</button>`).join("")}</div></div>` : ""}
+    <div class="write-in cuisine-add">
+      <input id="writeIn-cuisines" placeholder="Add another cuisine" maxlength="64" onkeydown="if (event.key === 'Enter') addWriteIn('cuisines')">
+      <button class="btn ghost small" onclick="addWriteIn('cuisines')">Add</button>
+    </div>`;
+}
+
 function addWriteIn(field) {
   const input = document.getElementById(`writeIn-${field}`);
   const raw = (input ? input.value : "").trim().replace(/\s+/g, " ");
   if (!raw) return toast("Type it first, then tap Add.");
   const value = raw.charAt(0).toUpperCase() + raw.slice(1);
-  const existing = [...SIM.quiz[field], ...(state.prefs.custom[field] || [])].find((o) => o.toLowerCase() === value.toLowerCase());
+  const known = [...SIM.quiz[field], ...(field === "cuisines" ? SIM.quiz.moreCuisines || [] : []), ...(state.prefs.custom[field] || [])];
+  const existing = known.find((o) => o.toLowerCase() === value.toLowerCase());
   const name = existing || value;
   if (!existing) state.prefs.custom[field] = [...(state.prefs.custom[field] || []), name];
   if (!state.prefs[field].includes(name)) toggleMulti(field, name);

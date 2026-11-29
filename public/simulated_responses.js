@@ -19,8 +19,9 @@ window.SIM = {
   /* ---------- Step 1: onboarding quiz options ---------- */
   quiz: {
     // Shown in alphabetical order; users can also write in their own
-    cuisines: ["American", "Asian", "Caribbean", "Chinese", "Ethiopian", "French", "Greek", "Indian", "Italian", "Japanese",
-      "Korean", "Mediterranean", "Mexican", "Middle Eastern", "Spanish", "Thai", "Vietnamese"],
+    // The nine shown as tiles (from the onboarding mockup), then more as small chips that become tiles when picked
+    cuisines: ["Caribbean", "East & Southeast Asian", "Ethiopian", "French", "Indian", "Italian", "Mediterranean", "Mexican", "Middle Eastern"],
+    moreCuisines: ["American", "British", "Spanish", "Greek", "Latin American", "Japanese", "Korean", "Thai", "Chinese", "Vietnamese", "African", "European"],
     dislikes: ["Mushrooms", "Olives", "Cilantro", "Tofu", "Very spicy food", "No dislikes"],
     allergies: ["Celery", "Coconut", "Corn", "Dairy", "Eggs", "Fish", "Gluten", "Mustard", "Peanuts", "Sesame", "Shellfish",
       "Soy", "Sulfites", "Tree nuts", "Wheat", "No allergies"],
