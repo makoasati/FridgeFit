@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { createStore } from "../lib/store.js";
 import { loadMe, saveProfile, syncInventory, syncMarks, chargeAI, deleteUserData, itemToRow, rowToItem, logEvent } from "../lib/user-data.js";
-import { pkcePair, localUserId, googleAuthorizeUrl, exchangeCode, explainAuthError } from "../lib/auth.js";
+import { pkcePair, localUserId, googleAuthorizeUrl, providerAuthorizeUrl, enabledProviders, exchangeCode, explainAuthError } from "../lib/auth.js";
 
 const tmpStore = () => createStore({ env: {}, file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ff-")), "db.json") });
 const alice = { id: localUserId("alice@example.com"), email: "alice@example.com" };
@@ -246,4 +246,17 @@ test("approvals stop at Google's 100-tester limit", async () => {
   await decideGmail(store, { userId: "u0", status: "declined" });
   await decideGmail(store, { userId: bob.id, status: "approved" });
   assert.equal((await gmailAccess(store, bob)).status, "approved");
+});
+
+test("Microsoft sign-in asks Supabase for the azure provider with the email scope", () => {
+  const url = new URL(providerAuthorizeUrl({ provider: "azure", redirectTo: "https://app.example/auth/callback", challenge: "c", env: { SUPABASE_URL: "https://x.supabase.co" } }));
+  assert.equal(url.searchParams.get("provider"), "azure");
+  assert.equal(url.searchParams.get("scopes"), "email");
+  const google = new URL(googleAuthorizeUrl({ redirectTo: "https://app.example/auth/callback", challenge: "c", env: { SUPABASE_URL: "https://x.supabase.co" } }));
+  assert.equal(google.searchParams.get("scopes"), null);
+});
+
+test("sign-in buttons follow the providers switched on in Supabase", async () => {
+  const fetchImpl = async () => ({ ok: true, json: async () => ({ external: { google: true, azure: true, github: true, email: true } }) });
+  assert.deepEqual(await enabledProviders({ env: { SUPABASE_URL: "https://x.supabase.co", SUPABASE_PUBLISHABLE_KEY: "k" }, fetchImpl }), ["google", "azure"]);
 });

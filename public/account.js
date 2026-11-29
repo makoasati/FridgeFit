@@ -46,6 +46,7 @@ function applyHistory(h) {
   state.history = h;
   state.liked = h.liked;
   state.disliked = h.disliked;
+  state.learned = h.learned || {};
   state.recentRatings = h.recentRatings;
   state.recentlyCooked = h.recentlyCooked || [];
   state.pendingFollowUp = h.pendingFollowUp;
@@ -141,6 +142,10 @@ screens.signIn = () => {
         <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.7 13.3l7.9 6.1C12.5 13.6 17.8 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 6.9l7.4 5.7c4.3-4 6.9-9.9 6.9-17.1z"/><path fill="#FBBC05" d="M10.6 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.1C1 16.6 0 20.2 0 24s1 7.4 2.7 10.7l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.4-5.7c-2.1 1.4-4.8 2.2-8.5 2.2-6.2 0-11.5-4.1-13.4-9.9l-7.9 6.1C6.6 42.6 14.6 48 24 48z"/></svg>
         Continue with Google
       </a>
+      ${(BACKEND.providers || []).includes("azure") ? `<a class="btn google block" href="/auth/signin/microsoft">
+        <svg width="18" height="18" viewBox="0 0 23 23" aria-hidden="true"><path fill="#F35325" d="M1 1h10v10H1z"/><path fill="#81BC06" d="M12 1h10v10H12z"/><path fill="#05A6F0" d="M1 12h10v10H1z"/><path fill="#FFBA08" d="M12 12h10v10H12z"/></svg>
+        Continue with Microsoft
+      </a>` : ""}
       <div class="or-divider"><span>or</span></div>
       ${emailStep}
       ${si.error ? `<p class="error-text">${escapeHtml(si.error)}</p>` : ""}
@@ -268,7 +273,8 @@ screens.account = () => {
       <button class="menu-item" onclick="go('quizPrefs')">${icon("utensils")}<span>Tastes and allergies</span><span class="chev">${icon("chev")}</span></button>
       <button class="menu-item" onclick="go('addGroceries')">${icon("receipt")}<span>Add groceries</span><span class="chev">${icon("chev")}</span></button>
       ${state.history && state.history.progress.mealsCooked ? `<button class="menu-item" onclick="openProgress()">${icon("trend")}<span>Your progress</span><span class="chev">${icon("chev")}</span></button>` : ""}
-      ${BACKEND.user && BACKEND.user.admin ? `<button class="menu-item" onclick="openAdmin()">${icon("tools")}<span>Gmail beta requests (admin)</span><span class="chev">${icon("chev")}</span></button>` : ""}
+      ${BACKEND.user && BACKEND.user.admin ? `<button class="menu-item" onclick="openAdmin()">${icon("tools")}<span>Admin: Gmail beta, inbox, metrics</span><span class="chev">${icon("chev")}</span></button>` : ""}
+      <button class="menu-item" onclick="openHelp('account')">${icon("book")}<span>How FridgeFit works</span><span class="chev">${icon("chev")}</span></button>
       <button class="menu-item" onclick="signOut()">${icon("signOut")}<span>Sign out</span></button>
     </div>
     ${state.setupDone ? "" : `<button class="btn ghost block" onclick="go(state.accountBack || 'home')">Back</button>`}
@@ -344,7 +350,32 @@ async function openAdmin() {
   await loadAdmin();
 }
 
+async function loadMetrics() {
+  try {
+    const res = await apiFetch("/api/admin/metrics");
+    if (res.ok) { ADMIN.metrics = await res.json(); if (state.screen === "admin") render(); }
+  } catch {}
+}
+
+function metricsCard() {
+  const m = ADMIN.metrics;
+  if (!m) return "";
+  const show = (v, target) => (v === null ? "<span class='muted'>no data yet</span>" : `<b>${v}%</b>${target ? ` <span class="muted">(target ${target}%)</span>` : ""}`);
+  return `
+    <h3 class="section-label">Is the AI learning? (last ${m.days} days)</h3>
+    <div class="card account-card">
+      <div class="row-between"><span class="muted">People active</span><b>${m.people}</b></div>
+      <div class="row-between"><span class="muted">Tonight suggestion sets</span><b>${m.suggestionSets}</b></div>
+      <div class="row-between"><span class="muted">Meals cooked (from suggestions)</span><b>${m.mealsCooked} (${m.mealsFromSuggestions})</b></div>
+      <div class="row-between"><span class="muted">Cook rate</span>${show(m.cookRate, 60)}</div>
+      <div class="row-between"><span class="muted">Precision@3 (cooked within 2 days)</span>${show(m.precisionAt3)}</div>
+      <div class="row-between"><span class="muted">Freshness within 2 days</span>${show(m.freshnessWithin2Days, 80)}</div>
+      <div class="row-between"><span class="muted">Sets with a new-to-you recipe</span>${show(m.newRecipeShare, 20)}</div>
+    </div>`;
+}
+
 async function loadAdmin() {
+  loadMetrics();
   try {
     const res = await apiFetch("/api/admin/gmail");
     const data = await res.json();
@@ -405,5 +436,6 @@ screens.admin = () => {
     ${L.requests.some((r) => r.status !== "requested") ? `<h3 class="section-label">Decided</h3>${L.requests.filter((r) => r.status !== "requested").map(row).join("")}` : ""}
     <p class="small-text muted">Removing someone here hides Gmail in their app. Also remove them from Google Cloud's test users to free the spot.</p>
     ${typeof inboxAdminCard === "function" ? inboxAdminCard() : ""}
+    ${metricsCard()}
     <button class="btn ghost block" onclick="go('account')">Back</button>`;
 };

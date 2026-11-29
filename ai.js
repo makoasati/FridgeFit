@@ -77,6 +77,8 @@ Choose exactly 3 different recipes from the catalog, best first, and return them
 - Lean toward the cuisines they picked, dishes like the ones they said Yes to, and dishes like the meals they rated highly. Steer away from ones like meals they rated low.
 - Tonight is dinner: prefer a main dish over a dessert, side or starter.
 - Don't build tonight's meal around food whose freshness says it is past its usual fridge life. The user may not have it anymore.
+- learnedFromThisUser (if present) is what this user has taught the app by cooking, rating and skipping: favour their "make again" recipes, cuisines they rated highly and quicker or easier recipes if it says so; steer away from cuisines they rated low, cuisines they recently weren't in the mood for, and ingredients they often swap out.
+- Recipes marked newToUser are ones they haven't cooked. When the user has cooked before, include at least one new recipe among the 3 if a good one fits, so they discover new dishes.
 
 For each pick, write the reason the user will see on the recipe card: one short sentence, under 15 words, in plain words. Name the perishables it uses and how soon they go bad, using only what the data says, for example "Uses the spinach that needs using in 1 to 2 days, plus your tomatoes". Freshness is an estimate, so never give exact dates or say food is safe. No exclamation marks.`;
 
