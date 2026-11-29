@@ -382,7 +382,7 @@ async function handleSwaps(req, res) {
       const homeItem = o.usesHomeItem ? home.find((i) => i.name.toLowerCase() === String(o.usesHomeItem).toLowerCase()) || home.find((i) => F.sameFood(i.name, name)) : null;
       const allergens = F.allergensFor(name);
       const option = { name: leaveOut ? "Leave it out" : name, note: String(o.note || "").slice(0, 80), invId: homeItem ? homeItem.id : null, pantry: !!o.pantry && !homeItem, allergens };
-      const blockedBy = allergies.filter((a) => F.allergyHits(a, [{ name, allergens }])).concat(dislikes.filter((d) => F.dislikesFor(name).includes(d)));
+      const blockedBy = allergies.filter((a) => F.allergyHits(a, [{ name, allergens }])).concat(dislikes.filter((d) => F.dislikeHits(d, [{ name }])));
       if (!leaveOut && blockedBy.length) hidden.push({ ...option, allergens: blockedBy });
       else allowed.push(option);
     }
