@@ -291,6 +291,7 @@ async function handleSwaps(req, res) {
   const dislikes = (Array.isArray(prefs.dislikes) ? prefs.dislikes : []).filter((d) => d !== "No dislikes");
   const home = (Array.isArray(body.inventory) ? body.inventory : []).slice(0, 100).filter((i) => i && i.name);
   const ingredient = body.ingredient && typeof body.ingredient === "object" ? body.ingredient : {};
+  if (!String(ingredient.name || "").trim()) return sendJson(res, 400, { error: "Which ingredient should we swap?" });
   const started = Date.now();
   try {
     const result = await suggestSwaps({
