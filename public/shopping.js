@@ -94,8 +94,11 @@ function addRecipeToShopping(recipeId) {
   const need = missingForRecipe(recipeId).filter((i) => !onShoppingList(i.name));
   // Recipe amounts become shopping amounts; spoons and pinches don't (you buy the jar)
   const n = addToShopping(need.map((i) => {
-    const amount = FFUnits.shoppingAmount(i.qty);
+    let amount = FFUnits.shoppingAmount(i.qty);
     const vague = /\b(tsp|tbsp|teaspoons?|tablespoons?|pinch|dash|splash|to taste|garnish|sprinkl)/i.test(i.qty || "");
+    // A volume only makes sense to buy for liquids; "6 cups broccoli" stays as the recipe wrote it
+    const liquid = /\b(milk|cream|stock|broth|juice|water|oil|wine|vinegar|sauce|yog(h)?urt|buttermilk|syrup|coconut milk|passata|beer|soda)\b/i.test(i.name || "");
+    if (amount && amount.u === "ml" && !liquid) amount = null;
     return { name: i.name, amount, qty: amount || vague ? "" : i.qty };
   }), r);
   log("Shopping", `Added ${need.map((i) => i.name).join(", ")} to the shopping list for “${r.name}”`);

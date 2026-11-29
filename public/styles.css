@@ -722,3 +722,13 @@ label.btn { cursor: pointer; }
 .stat.mid { background: #FDF0DD; color: #8A4B0B; }
 .stat.bad { background: #FBE5DF; color: #9A2E12; }
 .stat.plain { background: transparent; color: var(--ink-3); font-weight: 500; padding-left: 2px; }
+
+/* Saved recipes: open, add what's missing to the list, or cook */
+.saved-item { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.saved-item .saved-row { border: 0; border-radius: 0; }
+.saved-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 12px 10px 12px; }
+.saved-actions .btn.small { white-space: nowrap; }
+.saved-status { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 600; border: 0; background: transparent; padding: 0; color: var(--ink-2); }
+.saved-status.good { color: #2F5E40; }
+.saved-status.listed { color: var(--accent); cursor: pointer; }
+.saved-status .ic { width: 14px; height: 14px; }

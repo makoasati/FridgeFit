@@ -971,11 +971,22 @@ function runSearchFor(text) {
 /* ---- Saved tab: recipes saved for later and meals saved to the cookbook ---- */
 screens.saved = () => {
   const savedIds = state.saved.filter((id) => recipeById(id));
+  // Each saved recipe: tap to open it, and add what's missing to the shopping list right here
   const row = (id, sub) => {
     const r = recipeById(id);
-    return `<button class="saved-row" onclick="openRecipe('${id}')">
-      ${recipeThumb(r, "saved-emoji")}
-      <span><b>${escapeHtml(r.name)}</b><small>${sub}</small></span><span class="chev">${icon("chev")}</span></button>`;
+    const need = typeof missingForRecipe === "function" ? missingForRecipe(id) : [];
+    const notYet = need.filter((i) => !(typeof onShoppingList === "function" && onShoppingList(i.name)));
+    const action = !need.length
+      ? `<span class="saved-status good">${icon("check", "sm")}You have everything</span>`
+      : !notYet.length
+        ? `<button class="saved-status listed" onclick="go('shopping')">${icon("check", "sm")}All ${need.length} on your list</button>`
+        : `<button class="btn ghost small" onclick="addRecipeToShopping('${id}')">${icon("clipboard")}Add ${notYet.length} missing to list</button>`;
+    return `<div class="saved-item">
+      <button class="saved-row" onclick="openRecipe('${id}')">
+        ${recipeThumb(r, "saved-emoji")}
+        <span><b>${escapeHtml(r.name)}</b><small>${sub}</small></span><span class="chev">${icon("chev")}</span></button>
+      <div class="saved-actions">${action}<button class="btn primary small" onclick="openRecipe('${id}')">Cook</button></div>
+    </div>`;
   };
   const cooked = (state.cookbook || []).filter((m) => m.recipeId && recipeById(m.recipeId));
   return `
