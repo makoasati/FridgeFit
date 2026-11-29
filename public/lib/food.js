@@ -196,13 +196,44 @@
       .filter((a, i, all) => all.indexOf(a) === i);
   }
 
-  // Written-in allergies (for example "Kiwi") match by name
+  // Anything typed in ("Almonds", "kiwi") matches the word, singular or plural ("almond", "kiwis")
+  function termRegex(term) {
+    const words = String(term || "").trim().toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const stem = words.replace(/(ies)$/, "(y|ies)").replace(/(?<!s)(es|s)$/, "");
+    return new RegExp(`\\b${stem}(s|es)?\\b`, "i");
+  }
+
+  // Other names people use for the same allergy, and a few groups that need their own word list
+  const ALLERGY_ALIASES = {
+    Milk: "Dairy", Lactose: "Dairy", "Cow's milk": "Dairy",
+    Crustaceans: "Shellfish", Molluscs: "Shellfish", Mollusks: "Shellfish",
+    "Tree nut": "Tree nuts", Nuts: "Tree nuts",
+    "Red meat (alpha-gal)": { words: /\b(beef|steak|pork|lamb|mutton|goat|venison|veal|bacon|ham|sausages?|chorizo|pancetta|prosciutto|salami|gelatin|lard|mince)\b/i },
+    Nightshades: { words: /\b(tomato(es)?|potato(es)?|eggplants?|aubergines?|peppers?|paprika|chil(l)?i(es)?|cayenne|jalape(n|ñ)os?|goji)\b/i },
+  };
+  function allergyRule(allergy) {
+    const alias = ALLERGY_ALIASES[allergy];
+    return ALLERGY_RULES[allergy] || (typeof alias === "string" ? ALLERGY_RULES[alias] : alias) || { words: termRegex(allergy) };
+  }
   function allergyHits(allergy, ingredients) {
-    if (/^No allergies$/i.test(allergy)) return false;
-    const rule = ALLERGY_RULES[allergy] || { words: new RegExp(String(allergy).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i") };
+    if (!allergy || /^No allergies$/i.test(allergy)) return false;
+    const rule = allergyRule(allergy);
     return (ingredients || []).some((i) =>
       (rule.tags || []).some((t) => (i.allergens || []).includes(t)) || (rule.words && rule.words.test(i.name || "")));
   }
+
+  // The most common ones, for the search dropdowns in the quiz (people can still type anything)
+  const COMMON_ALLERGIES = ["Peanuts", "Tree nuts", "Dairy", "Eggs", "Fish", "Shellfish", "Soy", "Wheat", "Gluten", "Sesame",
+    "Mustard", "Celery", "Sulfites", "Lupin", "Corn", "Coconut", "Almonds", "Cashews", "Walnuts", "Pecans", "Pistachios",
+    "Hazelnuts", "Macadamia nuts", "Brazil nuts", "Shrimp", "Crab", "Lobster", "Molluscs", "Milk", "Lactose", "Oats",
+    "Buckwheat", "Strawberries", "Kiwi", "Bananas", "Avocado", "Peaches", "Apples", "Tomatoes", "Garlic", "Onions",
+    "Mushrooms", "Red meat (alpha-gal)", "Nightshades"];
+  const COMMON_DISLIKES = ["Mushrooms", "Olives", "Cilantro", "Tofu", "Very spicy food", "Onions", "Garlic", "Tomatoes",
+    "Bell peppers", "Eggplant", "Zucchini", "Broccoli", "Cauliflower", "Brussels sprouts", "Cabbage", "Kale", "Spinach",
+    "Celery", "Beets", "Peas", "Corn", "Avocado", "Coconut", "Raisins", "Pickles", "Capers", "Anchovies", "Blue cheese",
+    "Goat cheese", "Feta", "Mayonnaise", "Seafood", "Fish", "Shrimp", "Salmon", "Tuna", "Lamb", "Pork", "Beef", "Liver",
+    "Eggs", "Beans", "Lentils", "Chickpeas", "Quinoa", "Ginger", "Fennel", "Dill", "Parsley", "Mint", "Cumin", "Curry",
+    "Vinegar", "Sweet potatoes", "Pineapple", "Bananas", "Nuts"];
 
   /* ----------------------------- dislikes ----------------------------- */
   const DISLIKE_RULES = {
@@ -215,6 +246,21 @@
   };
   function dislikesFor(name) {
     return Object.keys(DISLIKE_RULES).filter((d) => DISLIKE_RULES[d].test(String(name || "")));
+  }
+  // A few broader dislikes that a single word wouldn't catch
+  const DISLIKE_EXTRA = {
+    Seafood: /\b(fish|salmon|tuna|cod|haddock|prawns?|shrimps?|crab|lobster|mussels?|clams?|scallops?|squid|octopus|anchov(y|ies)|sardines?|mackerel|oysters?)\b/i,
+    Nuts: /\b(nuts?|almonds?|cashews?|walnuts?|pecans?|pistachios?|hazelnuts?|peanuts?|macadamias?)\b/i,
+    Spicy: DISLIKE_RULES["Very spicy food"], "Spicy food": DISLIKE_RULES["Very spicy food"], Coriander: DISLIKE_RULES.Cilantro,
+    // Sweet peppers, not the spice: skip black/white/ground/Sichuan pepper, peppercorns, pepper flakes
+    // A bare "pepper" is usually the spice, so only named sweet peppers or plural "peppers" count
+    "Bell peppers": /\b(bell|red|green|yellow|orange|sweet|roasted) peppers?\b(?!\s?(flakes|corns?|powder|sauce))|(?<!(black|white|ground|chil(l)?i|sichuan|szechuan) )\bpeppers\b|capsicum/i,
+  };
+  // Does a disliked food (built-in or typed in) appear in these ingredients?
+  function dislikeHits(dislike, ingredients) {
+    if (!dislike || /^No dislikes$/i.test(dislike)) return false;
+    const rule = DISLIKE_RULES[dislike] || DISLIKE_EXTRA[dislike] || termRegex(dislike);
+    return (ingredients || []).some((i) => rule.test(String(i.name || "")));
   }
 
   /* ----------------------------- food safety ----------------------------- */
@@ -244,6 +290,6 @@
     return { minDays: Number.isFinite(minDays) ? Math.min(minDays, max) : minDays, maxDays: max, learned: true };
   }
 
-  const api = { adjustShelfLife, standardName, sameFood, sameStandard, isPantryStaple, allergensFor, allergyHits, dislikesFor, isHighRisk, ALLERGY_RULES, DISLIKE_RULES };
+  const api = { adjustShelfLife, termRegex, dislikeHits, COMMON_ALLERGIES, COMMON_DISLIKES, standardName, sameFood, sameStandard, isPantryStaple, allergensFor, allergyHits, dislikesFor, isHighRisk, ALLERGY_RULES, DISLIKE_RULES };
   (typeof window !== "undefined" ? window : globalThis).FFFood = api;
 })();

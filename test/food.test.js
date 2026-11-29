@@ -110,3 +110,23 @@ test("high-risk foods (for the freshness check) include meat, fish, dairy and eg
   for (const s of ["Chicken thighs", "Salmon", "Milk", "Greek yogurt", "Eggs", "Leftover curry"]) assert.ok(F.isHighRisk(s), s);
   for (const s of ["Spinach", "Carrots", "Apples"]) assert.ok(!F.isHighRisk(s), s);
 });
+
+test("typed-in allergies and dislikes match singular and plural, with aliases for groups", () => {
+  const F = globalThis.FFFood;
+  const has = (fn, term, name) => fn(term, [{ name }]);
+  assert.equal(has(F.allergyHits, "Almonds", "almond flour"), true);
+  assert.equal(has(F.allergyHits, "Kiwi", "kiwis"), true);
+  assert.equal(has(F.allergyHits, "Strawberries", "strawberry"), true);
+  assert.equal(has(F.allergyHits, "Milk", "butter"), true, "milk counts as dairy");
+  assert.equal(has(F.allergyHits, "Red meat (alpha-gal)", "pork belly"), true);
+  assert.equal(has(F.allergyHits, "Nightshades", "cherry tomatoes"), true);
+  assert.equal(has(F.allergyHits, "No allergies", "peanuts"), false);
+  assert.equal(has(F.dislikeHits, "Eggplant", "eggplants"), true);
+  assert.equal(has(F.dislikeHits, "Seafood", "king prawns"), true);
+  assert.equal(has(F.dislikeHits, "Bell peppers", "red pepper"), true);
+  assert.equal(has(F.dislikeHits, "Bell peppers", "black pepper"), false);
+  assert.equal(has(F.dislikeHits, "Onions", "red onion"), true);
+  assert.equal(has(F.dislikeHits, "Pork", "porkchop"), false, "whole words only");
+  assert.equal(has(F.dislikeHits, "Mushrooms", "shiitake"), true);
+  assert.ok(F.COMMON_ALLERGIES.includes("Peanuts") && F.COMMON_DISLIKES.includes("Mushrooms"));
+});

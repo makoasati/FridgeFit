@@ -333,6 +333,14 @@ h4 { font-size: 14px; font-weight: 600; color: var(--ink); }
 .recipe-body { flex: 1; display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px 14px 14px; }
 .recipe-name { font-weight: 600; font-size: 16px; line-height: 1.3; letter-spacing: -0.2px; }
 .reason { font-size: 13.5px; color: var(--ink-2); line-height: 1.45; }
+/* Foods from the kitchen a recipe uses, as points; the ones to use soon in the urgency colour */
+.food-points { list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 3px 14px; font-size: 13.5px; color: var(--ink-2); line-height: 1.45; }
+.food-points li { position: relative; padding-left: 11px; }
+.food-points li::before { content: ""; position: absolute; left: 0; top: 0.6em; width: 5px; height: 5px; border-radius: 50%; background: var(--line-2); }
+.food-points li.soon { color: var(--soon); font-weight: 500; }
+.food-points li.soon::before { background: var(--soon); }
+.food-points li.more { padding-left: 0; color: var(--ink-3); }
+.food-points li.more::before { display: none; }
 .recipe-stats { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--ink-3); align-items: center; }
 .recipe-stats span { display: inline-flex; align-items: center; gap: 5px; }
 .predicted { font-size: 12.5px; color: var(--ink-3); }
@@ -578,6 +586,23 @@ textarea:focus { outline: none; border-color: var(--accent); }
 .write-in { display: flex; gap: 8px; }
 .write-in input { flex: 1; min-width: 0; height: 36px; padding: 0 12px; border: 1px solid var(--line-2); border-radius: 8px; font-size: 14px; font-family: inherit; background: var(--surface); }
 .write-in input:focus { outline: none; border-color: var(--accent); }
+
+/* Search-as-you-type picker (quiz: dislikes and allergies) */
+.optional { font-size: 11px; color: var(--ink-3); font-weight: 500; margin-left: 6px; }
+.tag-picker { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.tag { display: inline-flex; align-items: center; gap: 4px; padding: 4px 4px 4px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 13.5px; font-weight: 500; }
+.tag button { border: 0; background: transparent; color: inherit; font-size: 16px; line-height: 1; width: 22px; height: 22px; border-radius: 50%; cursor: pointer; }
+.tag button:hover { background: rgba(0, 0, 0, 0.06); }
+.tag-search { position: relative; }
+.tag-search input { width: 100%; box-sizing: border-box; height: 40px; padding: 0 12px; border: 1px solid var(--line-2); border-radius: 8px; font-size: 14.5px; font-family: inherit; background: var(--surface); color: var(--ink); }
+.tag-search input:focus { outline: none; border-color: var(--accent); }
+.tag-menu { position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 4px); max-height: 260px; overflow-y: auto; background: var(--surface); border: 1px solid var(--line-2); border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08); padding: 4px; }
+.tag-option { padding: 9px 10px; border-radius: 7px; font-size: 14px; cursor: pointer; color: var(--ink); }
+.tag-option.active, .tag-option:hover { background: var(--accent-soft); }
+.tag-option.add { color: var(--accent); font-weight: 500; }
+.quick-add { align-items: center; }
+.quick-add .chip { font-size: 13px; }
 .chips.one-line { flex-wrap: nowrap; }
 .chips.one-line .chip { flex: 1 1 0; min-width: 0; padding-left: 6px; padding-right: 6px; justify-content: center; }
 

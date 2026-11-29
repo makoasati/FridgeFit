@@ -123,3 +123,10 @@ test("recipes go to the app in the shape app.js uses, with this person's item id
   const app = forApp(CATALOG[0], matchRecipe(CATALOG[0], []), "x");
   assert.equal(app.ingredients.every((i) => i.invId === null), true);
 });
+
+test("a typed-in dislike keeps recipes with that food out", async () => {
+  const rank = await import("../lib/rank.js");
+  const recipe = { id: "x", name: "Ratatouille", ingredients: [{ name: "aubergine" }, { name: "zucchini" }] };
+  assert.equal(rank.allowed(recipe, { prefs: { dislikes: ["Zucchini"] } }), false);
+  assert.equal(rank.allowed(recipe, { prefs: { dislikes: [] } }), true);
+});

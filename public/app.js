@@ -155,6 +155,7 @@ const AI = {
   isAllowed(recipe) {
     if (state.prefs.allergies.some((a) => allergyHits(a, recipe.ingredients))) return false;
     if ((recipe.dislikeTags || []).some((d) => state.prefs.dislikes.includes(d))) return false;
+    if (state.prefs.dislikes.some((d) => FFFood.dislikeHits(d, [...recipe.ingredients, { name: recipe.name }]))) return false;
     return true;
   },
 
@@ -226,7 +227,7 @@ const AI = {
     if (!RECIPES[recipeId]) {
       const all = SIM.swaps[ingKey] || [{ name: "Leave it out", invId: null, allergens: [], note: "Skip it" }];
       const blocked = (o) => state.prefs.allergies.some((a) => allergyHits(a, [o])) ||
-        state.prefs.dislikes.some((d) => o.name.toLowerCase().includes(d.toLowerCase()));
+        state.prefs.dislikes.some((d) => FFFood.dislikeHits(d, [o]));
       return { allowed: all.filter((o) => !blocked(o)), hidden: all.filter(blocked) };
     }
     const cached = (state.swapCache || {})[`${recipeId}|${ingKey}`];
@@ -584,13 +585,14 @@ screens.quizPrefs = () => {
 
     <div class="quiz-block"><h4>Cuisines you like</h4><div class="chips">${multi("cuisines", sorted("cuisines"))}</div>
       ${writeIn("cuisines", "Another cuisine? Type it")}</div>
-    <div class="quiz-block"><h4>Dislikes</h4><div class="chips">${multi("dislikes", q.dislikes)}</div></div>
-    <div class="quiz-block allergy ${state.quizError ? "error" : ""}" id="allergyBlock">
-      <h4>Allergies <span class="required">Required</span></h4>
-      <p class="hint">Recipes, swaps, and substitutions will never include these.</p>
-      <div class="chips">${multi("allergies", sorted("allergies"))}</div>
-      ${writeIn("allergies", "Another allergy? Type it")}
-      ${state.quizError ? `<p class="error-text">Please choose your allergies, or “No allergies”, to continue.</p>` : ""}
+    <div class="quiz-block"><h4>Dislikes <span class="optional">Optional</span></h4>
+      <p class="hint">Foods you'd rather not see in recipes. Add as many as you like, or none.</p>
+      ${tagPicker("dislikes", "Start typing, for example mushrooms")}
+    </div>
+    <div class="quiz-block allergy" id="allergyBlock">
+      <h4>Allergies <span class="optional">Optional</span></h4>
+      <p class="hint">Recipes, swaps, and substitutions will never include these. Leave it empty if you have none.</p>
+      ${tagPicker("allergies", "Start typing, for example peanuts")}
     </div>
     <div class="quiz-block"><h4>Cooking skill</h4><div class="chips one-line">${single("skill", q.skills, "no-check")}</div></div>
     <div class="quiz-block"><h4>Time on weeknights</h4><div class="chips">${single("time", q.times)}</div></div>
@@ -945,6 +947,23 @@ function recipeThumb(r, cls) {
     : `<div class="${cls}">${cuisineLabel(r)}</div>`;
 }
 
+// The foods from your kitchen a recipe uses, as short points ("Ciabatta", "Cherry tomatoes"),
+// most urgent first. Falls back to the reason text when it uses none of your food.
+function foodPoints(entry, max = 4) {
+  const order = { urgent: 0, soon: 1, week: 2, long: 3 };
+  const seen = new Set();
+  const items = currentIngredients(entry.recipeId).map((i) => inventoryItem(i.invId)).filter(Boolean)
+    .filter((it) => !seen.has(it.id) && seen.add(it.id))
+    .sort((a, b) => (order[a.urgency] ?? 2) - (order[b.urgency] ?? 2));
+  if (!items.length) return `<div class="reason">${escapeHtml(displayReason(entry))}</div>`;
+  const shown = items.slice(0, max).map((it) => {
+    const soon = it.urgency === "urgent" || it.urgency === "soon";
+    return `<li class="${soon ? "soon" : ""}"${soon ? ' title="Use soon"' : ""}>${escapeHtml(it.name)}</li>`;
+  });
+  if (items.length > max) shown.push(`<li class="more">+${items.length - max} more</li>`);
+  return `<ul class="food-points" aria-label="Uses from your kitchen">${shown.join("")}</ul>`;
+}
+
 function recipeCard(entry) {
   const r = recipeById(entry.recipeId);
   if (!r) return "";
@@ -956,7 +975,7 @@ function recipeCard(entry) {
       ${recipeThumb(r, "recipe-img")}
       <div class="recipe-body">
         <div class="recipe-name">${escapeHtml(r.name)}</div>
-        <div class="reason">${escapeHtml(displayReason(entry))}</div>
+        ${foodPoints(entry)}
         <div class="recipe-stats">
           <span>${icon("clock", "sm")}${r.minutes} min</span>
           <span>${icon("gauge", "sm")}${r.difficulty}</span>
@@ -981,7 +1000,7 @@ screens.recipe = () => {
     ${r.image ? `<div class="recipe-hero photo" style="background-image:url('${escapeHtml(r.image)}')" role="img" aria-label="${escapeHtml(r.name)}"></div>`
       : `<div class="recipe-hero">${cuisineLabel(r)}</div>`}
     <h2>${escapeHtml(r.name)}</h2>
-    <div class="reason" style="margin-top:-6px">${escapeHtml(displayReason(listed || { recipeId: id, reason: r.reason }))}</div>
+    <div style="margin-top:-6px">${foodPoints(listed || { recipeId: id, reason: r.reason }, 8)}</div>
     <div class="facts">
       <div><b>${r.minutes} min</b><span>About</span></div>
       <div><b>${escapeHtml(r.difficulty)}</b><span>${r.stepCount} steps</span></div>
@@ -1251,17 +1270,117 @@ function pickSingle(field, value) {
   render();
 }
 
+/* ---- Search-as-you-type picker for dislikes and allergies ----
+   Shows what's been added as removable tags, and a dropdown of common options that narrows as
+   you type. Anything typed can be added too. Many or none are both fine. The dropdown is updated
+   in place (not a full render) so typing never loses focus. */
+const TAG_SOURCES = { dislikes: () => FFFood.COMMON_DISLIKES, allergies: () => FFFood.COMMON_ALLERGIES };
+const TAG_NONE = { dislikes: "No dislikes", allergies: "No allergies" };
+const tagPick = { field: null, active: 0, options: [] };
+
+function tagPicker(field, placeholder) {
+  const chosen = state.prefs[field].filter((v) => v !== TAG_NONE[field]);
+  const quick = TAG_SOURCES[field]().filter((o) => !chosen.includes(o)).slice(0, 6);
+  const quote = (o) => o.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/"/g, "&quot;");
+  return `
+    <div class="tag-picker">
+      ${chosen.length ? `<div class="tags">${chosen.map((v) => `
+        <span class="tag">${escapeHtml(v)}<button type="button" aria-label="Remove ${escapeHtml(v)}" onclick="removeTag('${field}', '${quote(v)}')">×</button></span>`).join("")}</div>` : ""}
+      <div class="tag-search">
+        <input id="tagInput-${field}" type="text" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="tagMenu-${field}"
+          placeholder="${escapeHtml(placeholder)}" oninput="tagSuggest('${field}')" onfocus="tagSuggest('${field}')"
+          onkeydown="tagKey(event, '${field}')" onblur="setTimeout(() => tagHide('${field}'), 150)">
+        <div class="tag-menu" id="tagMenu-${field}" role="listbox" hidden></div>
+      </div>
+      ${quick.length ? `<div class="chips quick-add"><span class="small-text muted">Common:</span>${quick.map((o) => `<button type="button" class="chip" onclick="addTag('${field}', '${quote(o)}')">+ ${escapeHtml(o)}</button>`).join("")}</div>` : ""}
+    </div>`;
+}
+
+function tagSuggest(field) {
+  const input = document.getElementById(`tagInput-${field}`);
+  const menu = document.getElementById(`tagMenu-${field}`);
+  if (!input || !menu) return;
+  document.querySelectorAll(".tag-menu").forEach((m) => { if (m !== menu) m.hidden = true; });   // one open at a time
+  const typed = input.value.trim();
+  const q = typed.toLowerCase();
+  const chosen = state.prefs[field].map((v) => v.toLowerCase());
+  const pool = TAG_SOURCES[field]().filter((o) => !chosen.includes(o.toLowerCase()));
+  const starts = pool.filter((o) => o.toLowerCase().startsWith(q));
+  const contains = pool.filter((o) => !o.toLowerCase().startsWith(q) && o.toLowerCase().includes(q));
+  const options = q ? [...starts, ...contains].slice(0, 7) : pool.slice(0, 7);
+  if (typed && !options.some((o) => o.toLowerCase() === q) && !chosen.includes(q)) options.push(`__add__${typed}`);
+  Object.assign(tagPick, { field, active: 0, options });
+  menu.innerHTML = options.map((o, i) => {
+    const add = o.startsWith("__add__");
+    const label = add ? `Add “${escapeHtml(o.slice(7))}”` : escapeHtml(o);
+    return `<div class="tag-option ${i === 0 ? "active" : ""} ${add ? "add" : ""}" role="option" data-i="${i}"
+      onmousedown="event.preventDefault(); tagChoose('${field}', ${i})">${label}</div>`;
+  }).join("");
+  menu.hidden = !options.length;
+  input.setAttribute("aria-expanded", String(!!options.length));
+}
+
+function tagHide(field) {
+  const menu = document.getElementById(`tagMenu-${field}`);
+  if (menu) menu.hidden = true;
+}
+
+function tagKey(event, field) {
+  const menu = document.getElementById(`tagMenu-${field}`);
+  const n = tagPick.field === field ? tagPick.options.length : 0;
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    if (!n) return tagSuggest(field);
+    tagPick.active = (tagPick.active + (event.key === "ArrowDown" ? 1 : n - 1)) % n;
+    menu.querySelectorAll(".tag-option").forEach((el, i) => el.classList.toggle("active", i === tagPick.active));
+  } else if (event.key === "Enter") {
+    event.preventDefault();
+    const typed = event.target.value.trim();
+    if (n) tagChoose(field, tagPick.active);
+    else if (typed) addTag(field, typed);
+  } else if (event.key === "Escape") {
+    tagHide(field);
+  } else if (event.key === "Backspace" && !event.target.value) {
+    const chosen = state.prefs[field].filter((v) => v !== TAG_NONE[field]);
+    if (chosen.length) removeTag(field, chosen[chosen.length - 1]);
+  }
+}
+
+function tagChoose(field, i) {
+  const o = tagPick.options[i];
+  if (o) addTag(field, o.startsWith("__add__") ? o.slice(7) : o);
+}
+
+function addTag(field, raw) {
+  const text = String(raw || "").trim().replace(/\s+/g, " ");
+  if (!text) return;
+  const known = TAG_SOURCES[field]().find((o) => o.toLowerCase() === text.toLowerCase());
+  const value = known || text.charAt(0).toUpperCase() + text.slice(1);
+  const list = state.prefs[field].filter((v) => v !== TAG_NONE[field]);
+  if (!list.some((v) => v.toLowerCase() === value.toLowerCase())) list.push(value);
+  state.prefs[field] = list;
+  log("Setup", `Added ${field === "allergies" ? "an allergy" : "a dislike"}: ${value}`);
+  render();
+  const input = document.getElementById(`tagInput-${field}`);
+  if (input) { input.focus(); tagSuggest(field); }
+}
+
+function removeTag(field, value) {
+  state.prefs[field] = state.prefs[field].filter((v) => v !== value && v !== TAG_NONE[field]);
+  render();
+  const input = document.getElementById(`tagInput-${field}`);
+  if (input) input.focus();
+}
+
 function finishPrefs() {
   const p = state.prefs;
-  if (!p.allergies.length) {
-    state.quizError = true;
-    render();
-    document.getElementById("allergyBlock").scrollIntoView({ behavior: "smooth", block: "center" });
-    return;
-  }
+  // Allergies and dislikes are optional: none means none
+  p.allergies = p.allergies.filter((v) => v !== TAG_NONE.allergies);
+  p.dislikes = p.dislikes.filter((v) => v !== TAG_NONE.dislikes);
+  state.quizError = false;
   const show = (v) => (Array.isArray(v) ? (v.length ? v.join(", ") : "none chosen") : v || "not answered");
   log("Setup", `Quiz answers: cuisines: ${show(p.cuisines)}; dislikes: ${show(p.dislikes)}; skill: ${show(p.skill)}; weeknight time: ${show(p.time)}; budget: ${show(p.budget)}`);
-  log("Setup", `Allergies saved: ${p.allergies.join(", ")} (recipes, swaps, and substitutions will exclude these)`);
+  log("Setup", p.allergies.length ? `Allergies saved: ${p.allergies.join(", ")} (recipes, swaps, and substitutions will exclude these)` : "No allergies added");
   go("quizTaste");
 }
 
