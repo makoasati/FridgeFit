@@ -27,7 +27,7 @@ window.addEventListener("message", (e) => {
 });
 
 function newScan(source) {
-  return { source, stage: "pick", dataUrl: null, image: null, error: "", receipt: null, emails: null, items: [], questions: [], text: "" };
+  return { source, stage: "pick", dataUrl: null, image: null, error: "", receipt: null, emails: null, items: [], pantry: [], questions: [], text: "" };
 }
 
 const SOURCE_LABEL = { receipt: "receipt", photo: "photo", email: "email", paste: "pasted email", forward: "forwarded emails", outlook: "Outlook email" };
@@ -188,7 +188,7 @@ screens.receiptPhoto = () => photoScreen({
   title: "Snap or upload a receipt",
   intro: "We'll read every line and keep the perishables. If a line is too abbreviated to tell, we'll ask you.",
   notes: [
-    ["jar", "Pantry staples aren't tracked.", "Rice, oil, spices and other shelf-stable food are assumed to be on hand."],
+    ["jar", "Pantry items are saved without an expiry.", "Rice, oil, spices and other shelf-stable food go in your Pantry list, so recipes know you have them."],
     ["hourglass", "Freshness is an estimate.", "We count from the purchase date and show a range, never an exact date."],
   ],
   tips: ["Lay the receipt flat in good light.", "Get the whole receipt in the frame, top to bottom.", "A long receipt is fine as one photo."],
@@ -204,7 +204,7 @@ screens.fridgePhoto = () => photoScreen({
     ["camera", "We only see what's in the photo.", "Food behind other things or in closed drawers won't show up, so add it on the next screen."],
     ["hourglass", "Freshness from a photo is a rough guess.", "It's always shown as a range, never an exact date."],
   ],
-  tips: ["Open the door wide and use good light.", "Get as many shelves in the frame as you can.", "Labels facing you help."],
+  tips: ["Open the door wide and use good light.", "Get as many shelves in the frame as you can.", "Labels facing you help.", "Food on the counter or still in its packaging works too."],
   findLabel: "Find my food",
   readingText: "Looking at your photo…",
   altLink: backLink(),
@@ -249,6 +249,8 @@ function summarizeLines(lines) {
 function addReceiptLines(s, lines, where, purchaseDate) {
   lines.forEach((line) => {
     if (line.kind === "perishable") s.items.push({ ...line, purchaseDate });
+    // Shelf-stable food is kept too (no expiry), so recipes know the person has it
+    if (line.kind === "pantry") s.pantry.push({ ...line, purchaseDate });
     if (line.kind === "unclear") s.questions.push(newQuestion(`q${s.questions.length}`, `“${line.raw}” ${where}`, line.guesses, { guess: { ...line, purchaseDate } }));
   });
 }
@@ -454,7 +456,7 @@ function photoWithMarkers(s) {
 function receiptView(r) {
   const note = (l) => ({
     perishable: `<span class="rnote ok">${escapeHtml(l.name)}</span>`,
-    pantry: `<span class="rnote pantry">Pantry, not tracked</span>`,
+    pantry: `<span class="rnote pantry">Pantry, saved (no expiry)</span>`,
     nonfood: `<span class="rnote pantry">Not food</span>`,
     unclear: `<span class="rnote unclear">? Asking you below</span>`,
   }[l.kind] || "");
@@ -496,7 +498,7 @@ screens.scanReview = () => {
   return `
     ${setupProgress(4)}
     <h2>Here's what we found</h2>
-    <p class="muted">${s.items.length} perishable${s.items.length === 1 ? "" : "s"} from your ${SOURCE_LABEL[s.source]}.${askLine}</p>
+    <p class="muted">${s.items.length} perishable${s.items.length === 1 ? "" : "s"} from your ${SOURCE_LABEL[s.source]}${(s.pantry || []).length ? `, plus ${s.pantry.length} pantry item${s.pantry.length === 1 ? "" : "s"} saved without an expiry` : ""}.${askLine}</p>
     ${receiptDateNote(s)}
     ${top}
     ${s.items.length ? `<div class="found-list">${s.items.map((i) => `<span class="found-chip">${escapeHtml(i.name)}${i.confidence !== "high" ? ` <small>${i.confidence === "low" ? "not sure" : "fairly sure"}</small>` : ""}</span>`).join("")}</div>` : ""}
@@ -604,6 +606,80 @@ function scanItemsToInventory(items, source) {
   });
 }
 
+/* Shelf-stable food from a receipt (rice, canned tomatoes, minced onion…). Saved as a "Pantry" item with
+   no expiry, so recipes can see the person has it. It never shows up in "use soon" or freshness checks. */
+function pantryToInventory(lines, source) {
+  const slug = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const seen = new Set();
+  const out = [];
+  for (const l of lines || []) {
+    const name = String(l.name || l.raw || "").trim();
+    const id = `pantry-${slug(name)}`;
+    if (!name || id === "pantry-" || seen.has(id)) continue;
+    seen.add(id);
+    out.push({
+      id,
+      name,
+      canonical: FFFood.standardName(name),
+      emoji: foodIcon(name, "Other"),
+      qty: l.amount || "some",
+      category: "Pantry",
+      pantryItem: true,
+      purchasedOn: /^\d{4}-\d{2}-\d{2}$/.test(String(l.purchaseDate || "")) ? l.purchaseDate : localDate(),
+      minDays: null,
+      maxDays: null,
+      freshness: "Pantry item, no expiry tracked",
+      urgency: "long",
+      pastLife: false,
+      confidence: `From your ${SOURCE_LABEL[source]}`,
+      highRisk: false,
+      status: "detected",
+      source,
+    });
+  }
+  return out;
+}
+
+/* ---- Frozen food and dates the person set themselves ---- */
+
+const FROZEN_DAYS = 90;   // "about 3 months": a cautious figure for anything put in the freezer
+
+function addDaysTo(dateText, days) {
+  const d = parseDay(dateText) || new Date();
+  const x = new Date(d.getFullYear(), d.getMonth(), d.getDate() + days);
+  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
+}
+
+// Whole days from today until a date (negative if it has passed)
+function daysUntil(dateText) {
+  const d = parseDay(dateText);
+  if (!d) return null;
+  const now = new Date();
+  return Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
+}
+
+const urgencyFor = (daysLeft) => (daysLeft <= 2 ? "urgent" : daysLeft <= 4 ? "soon" : daysLeft <= 10 ? "week" : "long");
+
+// The use-by date to show in the edit form: the one the person set, or purchase date + the estimate
+function useByDate(item) {
+  if (item.useBy) return item.useBy;
+  return item.purchasedOn && Number.isFinite(item.maxDays) ? addDaysTo(item.purchasedOn, item.maxDays) : "";
+}
+
+function frozenFreshness(item) {
+  const left = FROZEN_DAYS - daysSince(item.frozenOn);
+  if (left <= 0) return { freshness: "Frozen over 3 months, quality may drop. Use it soon", urgency: "soon", pastLife: false };
+  const span = left >= 45 ? `about ${Math.round(left / 30)} months` : `${left} day${left === 1 ? "" : "s"}`;
+  return { freshness: `Frozen · best within ${span}`, urgency: left <= 14 ? "week" : "long", pastLife: false };
+}
+
+// Keeps the saved day range in step with a date the person picked (the server learns from these)
+function applyUseBy(item, useBy) {
+  const bought = item.purchasedOn || localDate();
+  const days = Math.max(0, Math.round((parseDay(useBy) - parseDay(bought)) / 86400000));
+  Object.assign(item, { useBy, dateEdited: true, minDays: days, maxDays: days, freshnessSource: "you" });
+}
+
 /* What freshness is computed from, saved with each item so the label is right on every visit:
    the purchase date and the food's fridge life in days from that date.
    - Receipts and emails give a purchase date and the AI's usual fridge life.
@@ -637,7 +713,15 @@ function freshnessBasis(it) {
 /* Recompute an item's freshness label and urgency for today from what was saved. Items the person
    timed themselves ("In a few days") keep their own wording until a day has passed. */
 function refreshFreshness(item) {
-  if (!item || !item.purchasedOn || !Number.isFinite(item.maxDays)) return item;
+  if (!item || item.pantryItem) return item;
+  if (item.frozen && item.frozenOn) return Object.assign(item, frozenFreshness(item));
+  if (item.dateEdited && parseDay(item.useBy)) {
+    const left = daysUntil(item.useBy);
+    return Object.assign(item, left < 0
+      ? { freshness: `Past your use-by date (${shortDate(item.useBy)})`, urgency: "urgent", pastLife: true }
+      : { freshness: `Your date: use by ${shortDate(item.useBy)}`, urgency: urgencyFor(left), pastLife: false });
+  }
+  if (!item.purchasedOn || !Number.isFinite(item.maxDays)) return item;
   const fresh = freshnessFor({ fridgeLifeMin: item.minDays ?? item.maxDays, fridgeLifeMax: item.maxDays, purchaseDate: item.purchasedOn });
   if (item.source === "user" && daysSince(item.purchasedOn) === 0) return item;
   Object.assign(item, { freshness: item.source === "user" ? fresh.freshness.replace("Estimated:", "Your estimate:") : fresh.freshness, urgency: fresh.urgency, pastLife: fresh.pastLife });
@@ -666,10 +750,11 @@ function commitScan() {
   const found = scanItemsToInventory(s.items, s.source);
   const answered = s.questions.filter((q) => q.status === "answered")
     .map((q) => makeUserItem(q.answer, (q.guess && q.guess.amount) || "some", q.when, "You told us what this is"));
-  const { added, already } = mergeInventory([...found, ...answered]);
+  const pantry = pantryToInventory(s.pantry, s.source);
+  const { added, already } = mergeInventory([...found, ...answered, ...pantry]);
   const unanswered = s.questions.filter((q) => q.status === "open").length;
   log("Inventory", `Saved ${SOURCE_LABEL[s.source]} scan: ${added} added, ${already} already on the list, ${answered.length} from your answers${unanswered ? `, ${unanswered} question(s) left unanswered` : ""}`);
-  state.scanSummary = { source: s.source, found: s.items.length, added, already, answered: answered.length, unanswered };
+  state.scanSummary = { source: s.source, found: s.items.length, pantry: pantry.length, added, already, answered: answered.length, unanswered };
   const prev = state.sourcesDone[s.source] || { items: 0, scans: 0 };
   const items = prev.items + added;
   const scans = prev.scans + 1;
@@ -684,6 +769,7 @@ function photoSummary() {
   const s = state.scanSummary;
   if (!s) return "";
     const parts = [`Your ${SOURCE_LABEL[s.source]} had ${s.found} perishable${s.found === 1 ? "" : "s"}`];
+  if (s.pantry) parts.push(`${s.pantry} pantry item${s.pantry === 1 ? "" : "s"} (no expiry)`);
   if (s.answered) parts.push(`plus ${s.answered} you told us about`);
   const tail = [s.added && `${s.added} added to your list`, s.already && `${s.already} already on your list`].filter(Boolean).join(", ");
   const left = s.unanswered ? ` ${s.unanswered} question${s.unanswered === 1 ? " was" : "s were"} skipped. You can add ${s.unanswered === 1 ? "it" : "them"} by hand when you review your list.` : "";

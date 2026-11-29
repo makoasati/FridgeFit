@@ -137,6 +137,8 @@ export async function pickTonightRecipes(input, config) {
 
 export const PHOTO_PROMPT = `You look at a photo of someone's fridge or pantry for FridgeFit, an app that suggests recipes from what people already have, starting with food that is about to go bad.
 
+Assume the person took this photo at home, and that everything in it is theirs. It doesn't need to look like the inside of a fridge or pantry. Food on a counter or table, in a shopping bag, or still in its store packaging (a plastic-wrapped tray of mushrooms, a packet of chicken, a carton of eggs) all count. Never skip food, or call the photo a problem, because the packaging or the background looks like a shop.
+
 List the perishable food you can see: produce (including fruit and vegetables kept outside the fridge, like potatoes, onions or bananas), meat, fish, dairy, eggs, tofu, fresh bread and leftovers. Skip drinks, condiments, sauces, jams and shelf-stable food such as canned goods, dry pasta, rice, cereal, snacks and coffee. Only list what you can actually see. Don't guess at what might be behind other things or inside closed drawers.
 
 For each item you can identify:
@@ -149,7 +151,7 @@ Some things will look like food but you won't be able to tell what they are, for
 - x and y: the center of the thing in the photo, as a percentage of the image width and height (0 is the left or top edge, 100 is the right or bottom edge).
 Don't put things in unclear that you already listed as items, and don't list drinks or shelf-stable food there either.
 
-If the photo isn't a fridge or pantry, or is too dark or blurry to read, return no items and say what is wrong in photoProblem. Otherwise leave photoProblem empty. Answer by calling the report_photo_items tool.`;
+Only if the photo has no food in it at all, or is too dark or blurry to read, return no items and say what is wrong in photoProblem. If you listed any item, leave photoProblem empty. Never put "this looks like a store" or "this isn't a fridge" in photoProblem. Answer by calling the report_photo_items tool.`;
 
 const photoTool = {
   name: "report_photo_items",

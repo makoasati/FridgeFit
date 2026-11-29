@@ -647,7 +647,7 @@ screens.addGroceries = () => {
   <h2>Add your groceries</h2>
   <p class="muted">${count
     ? "Add from as many places as you like. Each one fills in what the others missed."
-    : `We track perishables only (produce, meat, dairy). ${SIM.pantryNote}`}</p>
+    : `We track expiry dates for perishables (produce, meat, dairy). ${SIM.pantryNote}`}</p>
   ${photoSummary()}
   ${sourceCard({ key: "receipt", icon: "receipt", onclick: "snapReceipt()",
     title: { first: "Snap or upload a receipt", again: "Add another receipt" },
@@ -729,7 +729,7 @@ screens.receipt = () => {
 
 /* ---- Step 1f: Perishables with estimated freshness; confirm / correct / remove ---- */
 screens.perishables = () => {
-  const groups = ["Produce", "Meat", "Dairy", "Other"];
+  const groups = ["Produce", "Meat", "Dairy", "Other", "Pantry"];
   const body = groups.map((g) => {
     const items = state.inventory.filter((i) => i.category === g);
     if (!items.length) return "";
@@ -823,6 +823,10 @@ function perishableRow(item) {
         <div class="edit-fields">
           <label>Name<input id="editName" value="${escapeHtml(item.name)}"></label>
           <label>Amount<input id="editQty" value="${escapeHtml(item.qty)}"></label>
+          ${item.pantryItem ? "" : `
+          <label>Use by<input type="date" id="editUseBy" value="${escapeHtml(useByDate(item))}" ${item.frozen ? "disabled" : ""}></label>
+          <label class="check-row"><input type="checkbox" id="editFrozen" ${item.frozen ? "checked" : ""} onchange="document.getElementById('editUseBy').disabled = this.checked"> In the freezer <span class="small-text muted">(keeps about 3 months)</span></label>
+          <span class="small-text muted">${item.frozen ? "Untick the freezer box once it's thawed. We'll give it 3 days, and you can change the date." : "Change the date if the label says something different, or if you know it's good for longer."}</span>`}
           <div class="row">
             <button class="btn primary small" onclick="saveCorrection('${item.id}')">Save</button>
             <button class="btn ghost small" onclick="state.editingItem=null; render()">Cancel</button>
@@ -1343,6 +1347,22 @@ function saveCorrection(id) {
   item.name = newName;
   item.qty = newQty;
   item.status = "corrected";
+  const frozenBox = document.getElementById("editFrozen");
+  const dateBox = document.getElementById("editUseBy");
+  if (frozenBox && !item.pantryItem) {
+    if (frozenBox.checked && !item.frozen) {
+      Object.assign(item, { frozen: true, frozenOn: localDate(), everFrozen: true });   // everFrozen keeps it out of the shelf-life learning
+      log("Inventory", `${item.name}: marked as frozen (keeps about 3 months)`);
+    } else if (!frozenBox.checked && item.frozen) {
+      Object.assign(item, { frozen: false, frozenOn: null });
+      applyUseBy(item, addDaysTo(localDate(), 3));                                      // thawed food: a cautious 3 days
+      log("Inventory", `${item.name}: thawed, use by ${item.useBy}`);
+    } else if (!frozenBox.checked && dateBox && dateBox.value && dateBox.value !== useByDate(item)) {
+      applyUseBy(item, dateBox.value);
+      log("Inventory", `${item.name}: use-by date set to ${dateBox.value} by the person`);
+    }
+    refreshFreshness(item);
+  }
   state.editingItem = null;
   render();
 }
@@ -1432,7 +1452,7 @@ async function realTonight() {
   const data = await recipeRequest(real ? "/api/tonight" : "/api/recipes/shortlist", real ? {
     tonight: { day: todayName(), minutesAvailable: minutesTonight() },
     preferences: { cuisines: p.cuisines, dislikes: p.dislikes, allergies: p.allergies, skill: p.skill, weeknightTime: p.time, budget: p.budget },
-    perishables: state.inventory.filter((i) => inventoryItem(i.id)).map((i) => ({ name: i.name, amount: i.qty, freshness: i.freshness, urgency: i.urgency })),
+    perishables: state.inventory.filter((i) => inventoryItem(i.id) && !i.pantryItem).map((i) => ({ name: i.name, amount: i.qty, freshness: i.freshness, urgency: i.urgency })),
     recentRatings: state.recentRatings || [],
   } : {});
   const picks = (data.results || []).filter((e) => recipeById(e.recipeId) && AI.isAllowed(recipeById(e.recipeId)));

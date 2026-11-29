@@ -83,7 +83,7 @@ window.SIM = {
     { id: "eggs",     name: "Eggs",            emoji: "🥚", qty: "12",        category: "Dairy",   freshness: "Good for 2+ weeks",              urgency: "long",   confidence: "High confidence",  highRisk: false },
   ],
 
-  pantryNote: "Pantry staples (oil, salt, rice) are assumed to be on hand, so we don't track them.",
+  pantryNote: "Pantry staples (oil, salt, rice) are assumed to be on hand. Pantry items on a receipt are saved without an expiry.",
 
   /* ---------- Step 2: recipes ----------
      Each recipe is keyed by its id.
