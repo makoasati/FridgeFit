@@ -18,7 +18,7 @@ import {
 import {
   loadMe, saveProfile, syncInventory, syncMarks, logEvent, chargeAI, deleteUserData, addMeal, updateMeal, history,
   gmailAccess, requestGmail, listGmailRequests, decideGmail,
-  listSenders, addSender, removeSender, senderMap, verifySender, seenMessageIds, markSeen, getSetting, setSetting, learningMetrics,
+  listSenders, addSender, removeSender, senderMap, verifySender, seenMessageIds, markSeen, getSetting, setSetting, learningMetrics, saveShopping,
 } from "./lib/user-data.js";
 import * as rank from "./lib/rank.js";
 import { learnedForAI, predictRating, globalStats } from "./lib/learn.js";
@@ -372,6 +372,7 @@ async function handleSwaps(req, res) {
       recipe: { name: String(body.recipeName || "").slice(0, 200), otherIngredients: (Array.isArray(body.otherIngredients) ? body.otherIngredients : []).slice(0, 30).map((s) => String(s).slice(0, 80)) },
       atHome: home.map((i) => i.name),
       allergies, dislikes,
+      diets: (Array.isArray(prefs.diets) ? prefs.diets : []).filter((d) => d !== "Low-carb"),
     }, config);
     const allowed = [];
     const hidden = [];
@@ -382,7 +383,8 @@ async function handleSwaps(req, res) {
       const homeItem = o.usesHomeItem ? home.find((i) => i.name.toLowerCase() === String(o.usesHomeItem).toLowerCase()) || home.find((i) => F.sameFood(i.name, name)) : null;
       const allergens = F.allergensFor(name);
       const option = { name: leaveOut ? "Leave it out" : name, note: String(o.note || "").slice(0, 80), invId: homeItem ? homeItem.id : null, pantry: !!o.pantry && !homeItem, allergens };
-      const blockedBy = allergies.filter((a) => F.allergyHits(a, [{ name, allergens }])).concat(dislikes.filter((d) => F.dislikeHits(d, [{ name }])));
+      const blockedBy = allergies.filter((a) => F.allergyHits(a, [{ name, allergens }])).concat(dislikes.filter((d) => F.dislikeHits(d, [{ name }])))
+        .concat((Array.isArray(prefs.diets) ? prefs.diets : []).filter((d) => F.dietBlocksFood(d, name)));
       if (!leaveOut && blockedBy.length) hidden.push({ ...option, allergens: blockedBy });
       else allowed.push(option);
     }
@@ -1186,6 +1188,7 @@ export async function handler(req, res) {
     if (route === "PUT /api/profile") return await withUser(req, res, (user, body) => saveProfile(store, user, body));
     if (route === "PUT /api/inventory") return await withUser(req, res, (user, body) => syncInventory(store, user, body));
     if (route === "PUT /api/marks") return await withUser(req, res, (user, body) => syncMarks(store, user, body));
+    if (route === "PUT /api/shopping") return await withUser(req, res, (user, body) => saveShopping(store, user, body));
     if (route === "POST /api/meals") return await withUser(req, res, (user, body) => addMeal(store, user, body));
     if (req.method === "PATCH" && pathname.startsWith("/api/meals/")) {
       const mealId = decodeURIComponent(pathname.slice("/api/meals/".length));

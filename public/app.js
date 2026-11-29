@@ -16,8 +16,9 @@
 /* =========================== 1. STATE =========================== */
 const state = {
   screen: "loading",         // account.js moves on once it knows who is signed in
+  shopping: [],              // the shopping list (shopping.js), saved with the account
   setupDone: false,          // saved with the profile; true once the first grocery list is confirmed
-  prefs: { cuisines: [], dislikes: [], allergies: [], skill: null, time: null, budget: null, custom: { cuisines: [], allergies: [] } },
+  prefs: { cuisines: [], dislikes: [], allergies: [], diets: [], skill: null, time: null, budget: null, custom: { cuisines: [], allergies: [] } },
   tasteAnswers: {},          // example recipe id -> "yes" | "no"
   quizError: false,
   receiptStage: "preview",   // preview → scanning → scanned
@@ -156,6 +157,7 @@ const AI = {
     if (state.prefs.allergies.some((a) => allergyHits(a, recipe.ingredients))) return false;
     if ((recipe.dislikeTags || []).some((d) => state.prefs.dislikes.includes(d))) return false;
     if (state.prefs.dislikes.some((d) => FFFood.dislikeHits(d, [...recipe.ingredients, { name: recipe.name }]))) return false;
+    if ((state.prefs.diets || []).some((d) => FFFood.dietBlocks(d, recipe))) return false;
     return true;
   },
 
@@ -227,7 +229,7 @@ const AI = {
     if (!RECIPES[recipeId]) {
       const all = SIM.swaps[ingKey] || [{ name: "Leave it out", invId: null, allergens: [], note: "Skip it" }];
       const blocked = (o) => state.prefs.allergies.some((a) => allergyHits(a, [o])) ||
-        state.prefs.dislikes.some((d) => FFFood.dislikeHits(d, [o]));
+        state.prefs.dislikes.some((d) => FFFood.dislikeHits(d, [o])) || (state.prefs.diets || []).some((d) => FFFood.dietBlocksFood(d, o.name));
       return { allowed: all.filter((o) => !blocked(o)), hidden: all.filter(blocked) };
     }
     const cached = (state.swapCache || {})[`${recipeId}|${ingKey}`];
@@ -448,6 +450,25 @@ function minutesTonight() {
   return { "15 min": 15, "30 min": 30, "45+ min": 45 }[state.prefs.time] || SIM.context.minutesTonight;
 }
 
+/* Measurements: "us" (cups, oz, lb, °F) or "metric" (g, ml, °C). Chosen in the quiz or on any recipe;
+   until then, US for browsers set to American English and metric everywhere else. */
+function unitSystem() {
+  if (state.prefs.units === "us" || state.prefs.units === "metric") return state.prefs.units;
+  return /^en-us$/i.test((navigator.language || "")) ? "us" : "metric";
+}
+function setUnits(system) {
+  state.prefs.units = system;
+  log("Setup", `Measurements: ${system === "us" ? "US (cups, oz, °F)" : "metric (g, ml, °C)"}`);
+  render();
+}
+const showQty = (qty) => (typeof FFUnits !== "undefined" ? FFUnits.formatAmount(qty, unitSystem()) : qty);
+function unitsToggle() {
+  const s = unitSystem();
+  return `<div class="seg" role="group" aria-label="Measurements">
+    <button class="${s === "us" ? "on" : ""}" aria-pressed="${s === "us"}" onclick="setUnits('us')">US</button>
+    <button class="${s === "metric" ? "on" : ""}" aria-pressed="${s === "metric"}" onclick="setUnits('metric')">Metric</button></div>`;
+}
+
 /* Main ingredients a recipe was counting on from the person's groceries that are now spoiled, missing or removed */
 function unavailableCount(recipeId) {
   return recipeById(recipeId).ingredients.filter((i) => !i.pantry && !i.optional && i.invId && !inventoryItem(i.invId)).length;
@@ -600,9 +621,17 @@ screens.quizPrefs = () => {
       <p class="hint">Recipes, swaps, and substitutions will never include these. Leave it empty if you have none.</p>
       ${tagPicker("allergies", "Start typing, for example peanuts")}
     </div>
+    <div class="quiz-block" id="dietBlock">
+      <h4>Dietary needs <span class="optional">Optional</span></h4>
+      <p class="hint">Recipes and swaps always follow these. Pick any that apply, or none.</p>
+      <div class="chips">${FFFood.DIET_OPTIONS.map((d) => chip(d === "Low-carb" ? "Low-carb (preference)" : d, (p.diets || []).includes(d), `toggleDiet('${d}')`)).join("")}</div>
+      ${(p.diets || []).map((d) => FFFood.dietNote(d)).filter(Boolean).map((n) => `<p class="hint">${escapeHtml(n)}</p>`).join("")}
+    </div>
     <div class="quiz-block"><h4>Cooking skill</h4><div class="chips one-line">${single("skill", q.skills, "no-check")}</div></div>
     <div class="quiz-block"><h4>Time on weeknights</h4><div class="chips">${single("time", q.times)}</div></div>
     <div class="quiz-block"><h4>Weekly food budget</h4><div class="chips">${single("budget", q.budgets)}</div></div>
+    <div class="quiz-block"><h4>Measurements</h4><p class="hint">How recipe amounts and oven temperatures are shown. You can switch on any recipe.</p>
+      <div class="chips">${chip("US (cups, oz, °F)", unitSystem() === "us", "setUnits('us')")}${chip("Metric (g, ml, °C)", unitSystem() === "metric", "setUnits('metric')")}</div></div>
 
     <button class="btn primary block" onclick="finishPrefs()">Continue</button>`;
 };
@@ -636,8 +665,10 @@ screens.quizTaste = () => {
 /* ---- Step 1d: Add groceries (receipt first, fridge photo optional) ---- */
 /* "Add your groceries" is a hub: after each receipt, photo or Gmail scan the user comes back here,
    sees what each source added, and can add another source before reviewing the full list. */
-function sourceCard({ key, icon, title, hint, onclick, badge }) {
-  const done = (state.sourcesDone || {})[key];
+function sourceCard({ key, keys, icon, title, hint, onclick, badge }) {
+  // One card can stand for several ways in (a receipt photo, screenshot or pasted text)
+  const parts = (keys || [key]).map((k) => (state.sourcesDone || {})[k]).filter(Boolean);
+  const done = parts.length ? { items: parts.reduce((n, p) => n + (p.items || 0), 0), note: parts.map((p) => p.note).join(" ") } : null;
   const status = done ? `<span class="badge done">${done.items} added</span>` : badge ? `<span class="badge ${badge.cls}">${badge.text}</span>` : "";
   return `
   <button class="option-card ${done ? "is-done" : ""}" onclick="${onclick}">
@@ -655,19 +686,16 @@ screens.addGroceries = () => {
   <h2>Add your groceries</h2>
   <p class="muted">${count
     ? "Add from as many places as you like. Each one fills in what the others missed."
-    : `We track expiry dates for perishables (produce, meat, dairy). ${SIM.pantryNote}`}</p>
+    : `We estimate how long your perishables (produce, meat, dairy) stay good. ${SIM.pantryNote}`}</p>
   ${photoSummary()}
-  ${sourceCard({ key: "receipt", icon: "receipt", onclick: "snapReceipt()",
-    title: { first: "Snap or upload a receipt", again: "Add another receipt" },
-    hint: real ? "AI reads every line. Fastest way to start." : "Fastest way to start. Uses a sample receipt in this prototype.",
+  ${sourceCard({ key: "receipt", keys: ["receipt", "paste"], icon: "receipt", onclick: "snapReceipt()",
+    title: { first: "Add a receipt", again: "Add another receipt" },
+    hint: real ? "A photo of a paper receipt, a screenshot of an order email or app, or paste the text. AI reads every line." : "Fastest way to start. Uses a sample receipt in this prototype.",
     badge: count ? null : { cls: "", text: "Recommended" } })}
   ${sourceCard({ key: "photo", icon: "camera", onclick: "snapFridge()",
     title: { first: "Snap your fridge or pantry", again: "Add another photo" },
     hint: real ? "Catches food that isn't on a receipt. AI asks about anything it can't tell." : "Optional extra, not required.",
     badge: real ? null : { cls: "light", text: "Optional" } })}
-  ${real ? sourceCard({ key: "paste", icon: "clipboard", onclick: "pasteReceipt()",
-    title: { first: "Paste a receipt email", again: "Paste another email" },
-    hint: "Copy an order confirmation or e-receipt and paste it. Nothing to connect." }) : ""}
   ${typeof emailSourceCards === "function" ? emailSourceCards(real) : ""}
   ${!real || GMAIL.allowed ? sourceCard({ key: "email", icon: "mail", onclick: "connectEmail()",
     title: { first: "Connect Gmail", again: "Scan Gmail again" },
@@ -1020,9 +1048,10 @@ screens.recipe = () => {
     ${rv.notice ? `<div class="notice">${rv.notice}</div>` : ""}
     ${freshnessCard(id)}
 
-    <div class="list-head"><h3>Ingredients</h3><span class="muted small-text">${onHand} of ${ings.length} on hand</span></div>
+    <div class="list-head"><h3>Ingredients</h3><span class="muted small-text">${onHand} of ${ings.length} on hand</span>${unitsToggle()}</div>
     <div class="ing-list">${ings.map((ing) => ingredientRow(id, ing)).join("")}</div>
     <p class="muted small-text">Pantry staples are assumed on hand. Missing something? Tap Missing or Swap.</p>
+    ${typeof shoppingButton === "function" ? shoppingButton(id) : ""}
     ${(r.allergens || []).length ? `<p class="muted small-text">Allergen tags (a guide, not a guarantee; always check labels): ${escapeHtml(r.allergens.join(", "))}.</p>` : ""}
     ${r.credit ? `<p class="muted small-text credit">Recipe from <a href="https://www.themealdb.com" target="_blank" rel="noopener">${escapeHtml(r.credit)}</a>${r.sourceUrl ? ` · <a href="${escapeHtml(r.sourceUrl)}" target="_blank" rel="noopener">original</a>` : ""}${r.videoUrl ? ` · <a href="${escapeHtml(r.videoUrl)}" target="_blank" rel="noopener">video</a>` : ""}</p>` : ""}
 
@@ -1093,7 +1122,7 @@ function ingredientRow(recipeId, ing) {
     <div class="ing ${have ? "" : "is-missing"} ${state.review.swapFor === ing.key ? "open" : ""}">
       <div class="ing-row">
         <div class="ing-main">
-          <div class="ing-name">${escapeHtml(ing.name)} <span class="qty">· ${escapeHtml(ing.qty)}</span></div>
+          <div class="ing-name">${escapeHtml(ing.name)} <span class="qty">· ${escapeHtml(showQty(ing.qty))}</span></div>
           ${status}${swapped}
         </div>
         <div class="ing-actions">
@@ -1152,14 +1181,15 @@ screens.cook = () => {
       <button class="btn primary" onclick="${last ? "cookDone()" : "cookNext()"}">${last ? "Done" : "Next step"}</button>
     </div>
     <details class="ing-summary"><summary>Ingredients for this recipe</summary>
-      <ul>${currentIngredients(c.recipeId).map((i) => `<li class="${i.leftOut ? "struck" : ""}">${escapeHtml(i.name)} · ${escapeHtml(i.qty)}${i.swappedFrom ? ` <span class="muted">(instead of ${escapeHtml(i.swappedFrom.toLowerCase())})</span>` : ""}${i.leftOut ? " (left out)" : ""}</li>`).join("")}</ul>
+      <ul>${currentIngredients(c.recipeId).map((i) => `<li class="${i.leftOut ? "struck" : ""}">${escapeHtml(i.name)} · ${escapeHtml(showQty(i.qty))}${i.swappedFrom ? ` <span class="muted">(instead of ${escapeHtml(i.swappedFrom.toLowerCase())})</span>` : ""}${i.leftOut ? " (left out)" : ""}</li>`).join("")}</ul>
     </details>`;
 };
 
 /* Fill {placeholders} in a step with the current ingredient names; highlight anything changed */
 function stepText(recipeId, template) {
   const ings = currentIngredients(recipeId);
-  const html = escapeHtml(template);
+  // Temperatures and amounts also in the person's measurements: "180C (350°F)"
+  const html = escapeHtml(typeof FFUnits !== "undefined" ? FFUnits.convertText(template, unitSystem()) : template);
   // Catalog recipes have plain steps: show swaps by replacing the original ingredient's name in the text
   if (!/\{\w+\}/.test(template)) {
     const escRe = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -1385,6 +1415,14 @@ function removeTag(field, value) {
   if (input) input.focus();
 }
 
+// Dietary needs: vegan includes vegetarian, so picking one doesn't need the other
+function toggleDiet(d) {
+  const list = state.prefs.diets || [];
+  state.prefs.diets = list.includes(d) ? list.filter((x) => x !== d) : [...list, d];
+  log("Setup", `Dietary needs: ${state.prefs.diets.join(", ") || "none"}`);
+  render();
+}
+
 function finishPrefs() {
   const p = state.prefs;
   // Allergies and dislikes are optional: none means none
@@ -1548,7 +1586,7 @@ function rankContext(extraExclude = []) {
   return {
     inventory: state.inventory.filter((i) => inventoryItem(i.id))
       .map((i) => ({ id: i.id, name: i.name, canonical: i.canonical || null, urgency: i.urgency, highRisk: !!i.highRisk })),
-    prefs: { cuisines: p.cuisines, dislikes: p.dislikes, allergies: p.allergies, skill: p.skill, time: p.time },
+    prefs: { cuisines: p.cuisines, dislikes: p.dislikes, allergies: p.allergies, diets: p.diets || [], skill: p.skill, time: p.time },
     tasteAnswers: SIM.exampleRecipes.filter((r) => state.tasteAnswers[r.id])
       .map((r) => ({ dish: r.name, cuisine: r.cuisine, answer: state.tasteAnswers[r.id] })),
     minutesTonight: minutesTonight(),
@@ -1584,7 +1622,7 @@ async function realTonight() {
   const p = state.prefs;
   const data = await recipeRequest(real ? "/api/tonight" : "/api/recipes/shortlist", real ? {
     tonight: { day: todayName(), minutesAvailable: minutesTonight() },
-    preferences: { cuisines: p.cuisines, dislikes: p.dislikes, allergies: p.allergies, skill: p.skill, weeknightTime: p.time, budget: p.budget },
+    preferences: { cuisines: p.cuisines, dislikes: p.dislikes, allergies: p.allergies, diets: p.diets || [], skill: p.skill, weeknightTime: p.time, budget: p.budget },
     perishables: state.inventory.filter((i) => inventoryItem(i.id) && !i.pantryItem).map((i) => ({ name: i.name, amount: i.qty, freshness: i.freshness, urgency: i.urgency })),
     recentRatings: state.recentRatings || [],
   } : {});
@@ -2375,6 +2413,7 @@ function tabList() {
   const tabs = [
     { screen: "home", label: "Tonight", icon: "home", onclick: "state.screen === 'home' ? backToTonight() : go('home')" },
     { screen: "perishables", label: "Kitchen", icon: "fridge", onclick: "go('perishables')" },
+    { screen: "shopping", label: (typeof shoppingOpen === "function" && shoppingOpen().length) ? `List (${shoppingOpen().length})` : "List", icon: "clipboard", onclick: "go('shopping')" },
     { screen: "saved", label: "Saved", icon: "bookmark", onclick: "go('saved')" },
   ];
   if (BACKEND.signedIn && !(BACKEND.user && BACKEND.user.local) && typeof openAccount === "function") {

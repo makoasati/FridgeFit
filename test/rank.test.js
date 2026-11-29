@@ -130,3 +130,16 @@ test("a typed-in dislike keeps recipes with that food out", async () => {
   assert.equal(rank.allowed(recipe, { prefs: { dislikes: ["Zucchini"] } }), false);
   assert.equal(rank.allowed(recipe, { prefs: { dislikes: [] } }), true);
 });
+
+test("dietary needs filter the ranking, and low-carb leans away from carbs", async () => {
+  const rank = await import("../lib/rank.js");
+  const stew = { id: "s", name: "Beef stew", category: "Beef", ingredients: [{ name: "beef" }, { name: "carrots" }] };
+  const pasta = { id: "p", name: "Tomato pasta", category: "Pasta", ingredients: [{ name: "spaghetti" }, { name: "tomatoes" }] };
+  const salad = { id: "c", name: "Chickpea salad", category: "Vegetarian", ingredients: [{ name: "chickpeas" }, { name: "tomatoes" }] };
+  assert.equal(rank.allowed(stew, { prefs: { diets: ["Vegetarian"] } }), false);
+  assert.equal(rank.allowed(salad, { prefs: { diets: ["Vegetarian", "Halal"] } }), true);
+  const ctx = (diets) => ({ prefs: { diets }, inventory: [] });
+  const m = (r) => rank.matchRecipe(r, []);
+  assert.ok(rank.score(pasta, m(pasta), ctx(["Low-carb"])) < rank.score(pasta, m(pasta), ctx([])));
+  assert.equal(rank.score(salad, m(salad), ctx(["Low-carb"])), rank.score(salad, m(salad), ctx([])));
+});

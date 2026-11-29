@@ -72,6 +72,7 @@ async function loadSavedData() {
   }
   state.inventory = (me.inventory || []).map((item) => (typeof refreshFreshness === "function" ? refreshFreshness(item) : item));
   state.saved = me.marks.saved || [];
+  state.shopping = me.shopping || [];
   state.rejected = (me.marks.rejected || []).map((r) => r.recipeId);
   state.rejectedReasons = Object.fromEntries((me.marks.rejected || []).map((r) => [r.recipeId, r.reason]));
   ACCOUNT.usage = me.usage;
@@ -206,6 +207,7 @@ function snapshots() {
   return {
     profile: JSON.stringify({ prefs: state.prefs, tasteAnswers: state.tasteAnswers, setupDone: !!state.setupDone }),
     inventory: JSON.stringify(state.inventory.map((i) => ({ ...i, stock: STOCK_FOR[i.status] || "have" }))),
+    shopping: JSON.stringify(state.shopping || []),
     marks: JSON.stringify({ saved: state.saved, rejected: state.rejected.map((id) => ({ recipeId: id, reason: (state.rejectedReasons || {})[id] || null })) }),
   };
 }
@@ -216,14 +218,14 @@ function afterRender() {
   ACCOUNT.timer = setTimeout(saveChanges, 700);
 }
 
-const SAVE_ROUTES = { profile: "/api/profile", inventory: "/api/inventory", marks: "/api/marks" };
+const SAVE_ROUTES = { profile: "/api/profile", inventory: "/api/inventory", marks: "/api/marks", shopping: "/api/shopping" };
 
 async function saveChanges({ keepalive = false } = {}) {
   if (!ACCOUNT.hydrated) return;
   const now = snapshots();
   for (const part of Object.keys(SAVE_ROUTES)) {
     if (now[part] === ACCOUNT.saved[part]) continue;
-    const body = part === "inventory" ? JSON.stringify({ items: JSON.parse(now[part]) }) : now[part];
+    const body = part === "inventory" || part === "shopping" ? JSON.stringify({ items: JSON.parse(now[part]) }) : now[part];
     try {
       const res = await apiFetch(SAVE_ROUTES[part], { method: "PUT", headers: { "Content-Type": "application/json" }, body, keepalive });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);

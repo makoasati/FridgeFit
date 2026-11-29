@@ -18,7 +18,7 @@ screens.help = () => {
 
     ${step("1. Tell us your tastes", `
       <ol>
-        <li>Pick cuisines you like, foods you don't, any <b>allergies</b>, your cooking skill, how much time you have and your budget.</li>
+        <li>Pick cuisines you like, foods you don't, any <b>allergies</b> and <b>dietary needs</b> (vegetarian, vegan, halal, kosher, gluten-free and more), your cooking skill, how much time you have, your budget, and US or metric measurements.</li>
         <li>Answer Yes or No to a few example dishes. This gives FridgeFit a starting picture of your taste.</li>
         <li>Change any of it later: account (👤) → <b>Tastes and allergies</b>. Recipes with your allergens are never suggested.</li>
       </ol>`)}
@@ -26,9 +26,8 @@ screens.help = () => {
     ${step("2. Add your groceries", `
       <p>Choose whichever is easiest. You always review the list before it's saved.</p>
       <ol>
-        <li><b>Snap a receipt</b>: take a photo of a paper receipt, or upload a screenshot of one.</li>
+        <li><b>Add a receipt</b>: a photo of a paper receipt, a screenshot of an order email or app, or paste the receipt text.</li>
         <li><b>Snap your fridge</b>: a photo of your open fridge or pantry shelf. FridgeFit lists what it can see.</li>
-        <li><b>Paste a receipt email</b>: copy the text of an online order or e-receipt and paste it in.</li>
         ${forward ? `<li><b>Forward receipt emails</b> to <code>${escapeHtml(FORWARD.address)}</code> (see below).</li>` : ""}
         ${outlook ? `<li><b>Connect Outlook</b>: FridgeFit reads only grocery receipts and orders from the last 3 weeks, read-only.</li>` : ""}
         <li><b>Type them in</b>: add or fix any item by hand.</li>
@@ -58,7 +57,8 @@ screens.help = () => {
         <li><b>Tonight</b> shows 3 recipes that use your food that's going off first, fit your time and skip your allergies.</li>
         <li>Missing something? Tap <b>Swap</b> for a substitute, or <b>Not quite right?</b> to see a different recipe and tell us why.</li>
         <li>Search any recipe or ingredient, filter with the chips (15 min, Vegetarian…), and save recipes for later.</li>
-        <li>Tap <b>I cooked this</b> when you're done. The ingredients you used come off your list.</li>
+        <li>Need to buy something? On a recipe, tap <b>Add missing to shopping list</b>, or type items on the <b>List</b> tab. Tick things off in the store, then tap <b>Put bought items in the Kitchen</b> so FridgeFit can cook with them.</li>
+        <li>Tap <b>Done</b> when you've cooked it. The ingredients you used come off your Kitchen list.</li>
       </ol>`)}
 
     ${step("5. Rate it, and FridgeFit learns", `
