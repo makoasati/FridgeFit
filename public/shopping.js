@@ -101,7 +101,7 @@ function addRecipeToShopping(recipeId) {
     if (amount && amount.u === "ml" && !liquid) amount = null;
     return { name: i.name, amount, qty: amount || vague ? "" : i.qty };
   }), r);
-  log("Shopping", `Added ${need.map((i) => i.name).join(", ")} to the shopping list for “${r.name}”`);
+  log("Shopping", `Added ${need.map((i) => i.name).join(", ")} to the shopping list for "${r.name}"`);
   render();
   toast(n ? `Added ${n} to your shopping list.` : "Already on your shopping list.");
 }
@@ -183,7 +183,7 @@ function saveShopEdit(id) {
   item.amount = amount;
   item.qty = measured ? "" : amountText;
   state.shopEdit = null;
-  log("Shopping", `Edited “${item.name}”${amountText ? ` (${amountText})` : ""}`);
+  log("Shopping", `Edited "${item.name}"${amountText ? ` (${amountText})` : ""}`);
   render();
 }
 

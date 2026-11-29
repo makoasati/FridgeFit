@@ -566,7 +566,7 @@ function showRecipes(list, { mode, title, subtitle, why }) {
   const ctx = `${todayName()}, ${minutesTonight()} min tonight, expiring soon: ${expiringNames().join(", ") || "none"}`;
   const cards = list.map((e) => {
     const r = recipeById(e.recipeId);
-    return `${r.name} (${matchPercent(e.recipeId)}% match, ${r.minutes} min, predicted ${r.predictedRating}; reason: “${displayReason(e)}”)`;
+    return `${r.name} (${matchPercent(e.recipeId)}% match, ${r.minutes} min, predicted ${r.predictedRating}; reason: "${displayReason(e)}")`;
   });
   log("AI", `${why}: showed ${list.length} recipes [context: ${ctx}]\n${cards.map((c, i) => `${i + 1}. ${c}`).join("\n")}`);
 }
@@ -623,16 +623,15 @@ screens.quizPrefs = () => {
     <h2>Tell us your preferences</h2>
     <p class="muted">Tap all that apply. You can change these later.</p>
 
-    <div class="quiz-block"><h4>Cuisines you like</h4><div class="chips">${multi("cuisines", sorted("cuisines"))}</div>
-      ${writeIn("cuisines", "Another cuisine? Type it")}</div>
+    <div class="quiz-block"><h4>Cuisines you like</h4><p class="hint">Tap all that apply.</p>${cuisinePicker()}</div>
     <div class="quiz-block"><h4>Dislikes <span class="optional">Optional</span></h4>
-      <p class="hint">Foods you'd rather not see in recipes. Add as many as you like, or none.</p>
-      ${tagPicker("dislikes", "Start typing, for example mushrooms")}
+      <p class="hint">Foods you'd rather not see in recipes.</p>
+      ${tagPicker("dislikes", "For example, mushrooms")}
     </div>
     <div class="quiz-block allergy" id="allergyBlock">
       <h4>Allergies <span class="optional">Optional</span></h4>
-      <p class="hint">Recipes, swaps, and substitutions will never include these. Leave it empty if you have none.</p>
-      ${tagPicker("allergies", "Start typing, for example peanuts")}
+      <p class="hint">Add ingredients you need to avoid in recipes, swaps, and substitutions.</p>
+      ${tagPicker("allergies", "For example, peanuts")}
     </div>
     <div class="quiz-block" id="dietBlock">
       <h4>Dietary needs <span class="optional">Optional</span></h4>
@@ -754,7 +753,7 @@ screens.receipt = () => {
   } else if (scanned && state.unclearAnswer === "no") {
     question = `
       <div class="question-card">
-        <div class="q-title">What is ‘${uq.raw}’?</div>
+        <div class="q-title">What is "${uq.raw}"?</div>
         <div class="chips">${uq.alternatives.map((a) => chip(a, false, `answerUnclear('${a}')`)).join("")}</div>
         <button class="link" onclick="answerUnclear('yes')">Actually, yes: it's ${uq.guess.toLowerCase()}</button>
       </div>`;
@@ -1362,12 +1361,52 @@ function toggleMulti(field, value) {
 }
 
 /* Write in a cuisine or allergy that isn't on the list. It's added as a chip and selected. */
+/* Cuisines: the mockup's nine as icon tiles; "More cuisines" as small chips that become tiles
+   when picked; anything typed in becomes a tile too. Selected tiles get the green border,
+   tint and check, whichever way they were added. */
+const CUISINE_ICONS = {
+  Caribbean: '<path d="M4 16c5 1 11-3 14-9l2 1c-1 7-7 12-13 12-2 0-3-2-3-4Z"/><path d="M8 17c4-1 8-4 10-8"/>',
+  "East & Southeast Asian": '<path d="M3 12h18a9 8 0 0 1-18 0Zm4 8h10m-6-8 6-8m-2 8 6-8"/>',
+  Ethiopian: '<ellipse cx="12" cy="15" rx="9" ry="5"/><path d="M4 14 13 6l5 4-7 6H8m6-5h.01m-4 1h.01"/>',
+  French: '<path d="M3 16c0-6 4-10 9-10s9 4 9 10l-3 2-3-3H9l-3 3-3-2Zm4-7 2 6m4-9 2 9m2-7 1 5"/>',
+  Indian: '<path d="M5 12h14v2a7 6 0 0 1-14 0v-2Zm0 2H2m17 0h3M9 8c-2-2 2-2 0-4m6 4c-2-2 2-2 0-4"/>',
+  Italian: '<path d="m4 20 5-16a17 17 0 0 1 11 11L4 20ZM8 8a13 13 0 0 1 8 8"/><circle cx="11" cy="13" r="1"/>',
+  Mediterranean: '<path d="M4 20 20 4m-7 7c-2-5 0-7 5-7-1 4-2 6-5 7Zm-3 4c-4-1-6 0-5 3s4 0 5-3Zm3-2c4-2 6-1 7 2-4 2-6 1-7-2Z"/>',
+  Mexican: '<path d="M3 18h18a9 9 0 0 0-18 0Zm2-6c1-4 4-4 5-4 2-3 5-2 6 0 2 0 4 1 4 4M9 14h.01m6 0h.01"/>',
+  "Middle Eastern": '<path d="M8 20 20 8c1-2-4-6-6-5L4 14m12-2-4 4"/><ellipse cx="7" cy="17" rx="4" ry="3" transform="rotate(45 7 17)"/><path d="M6 16h.01M8 18h.01"/>',
+};
+const CUISINE_BOWL = '<path d="M3 12h18a9 8 0 0 1-18 0Zm5 8h8"/>';   // any other cuisine
+
+function cuisinePicker() {
+  const picked = state.prefs.cuisines || [];
+  const main = SIM.quiz.cuisines;
+  const more = SIM.quiz.moreCuisines || [];
+  // Tiles: the nine, then anything else they've picked (from More or typed in), in the order picked
+  const extraTiles = picked.filter((c) => !main.includes(c));
+  const quote = (o) => o.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/"/g, "&quot;");
+  const tile = (name) => {
+    const on = picked.includes(name);
+    return `<button type="button" class="ctile ${on ? "on" : ""}" aria-pressed="${on}" onclick="toggleMulti('cuisines', '${quote(name)}')">
+      <svg viewBox="0 0 24 24" aria-hidden="true">${CUISINE_ICONS[name] || CUISINE_BOWL}</svg><span>${escapeHtml(name)}</span></button>`;
+  };
+  const moreLeft = more.filter((c) => !picked.includes(c));
+  return `
+    <div class="cuisine-grid">${[...main, ...extraTiles].map(tile).join("")}</div>
+    ${moreLeft.length ? `<div class="more-cuisines"><span class="small-text muted">More cuisines</span>
+      <div class="chips">${moreLeft.map((c) => `<button type="button" class="chip small" onclick="toggleMulti('cuisines', '${quote(c)}')">+ ${escapeHtml(c)}</button>`).join("")}</div></div>` : ""}
+    <div class="write-in cuisine-add">
+      <input id="writeIn-cuisines" placeholder="Add another cuisine" maxlength="64" onkeydown="if (event.key === 'Enter') addWriteIn('cuisines')">
+      <button class="btn ghost small" onclick="addWriteIn('cuisines')">Add</button>
+    </div>`;
+}
+
 function addWriteIn(field) {
   const input = document.getElementById(`writeIn-${field}`);
   const raw = (input ? input.value : "").trim().replace(/\s+/g, " ");
   if (!raw) return toast("Type it first, then tap Add.");
   const value = raw.charAt(0).toUpperCase() + raw.slice(1);
-  const existing = [...SIM.quiz[field], ...(state.prefs.custom[field] || [])].find((o) => o.toLowerCase() === value.toLowerCase());
+  const known = [...SIM.quiz[field], ...(field === "cuisines" ? SIM.quiz.moreCuisines || [] : []), ...(state.prefs.custom[field] || [])];
+  const existing = known.find((o) => o.toLowerCase() === value.toLowerCase());
   const name = existing || value;
   if (!existing) state.prefs.custom[field] = [...(state.prefs.custom[field] || []), name];
   if (!state.prefs[field].includes(name)) toggleMulti(field, name);
@@ -1388,22 +1427,60 @@ const TAG_SOURCES = { dislikes: () => FFFood.COMMON_DISLIKES, allergies: () => F
 const TAG_NONE = { dislikes: "No dislikes", allergies: "No allergies" };
 const tagPick = { field: null, active: 0, options: [] };
 
+/* Preset choices with icons (from the onboarding mockup); anything else is typed in */
+const FOOD_PRESETS = {
+  dislikes: [
+    ["Mushrooms", '<path d="M3 13a9 9 0 0 1 18 0H3Zm7 0v5a2 2 0 0 0 4 0v-5"/>'],
+    ["Olives", '<ellipse cx="10" cy="14" rx="4" ry="6" transform="rotate(35 10 14)"/><path d="M13 10c0-4 3-6 7-6-1 4-3 6-7 6Z"/>'],
+    ["Cilantro", '<path d="M12 21v-7m0 1C5 16 3 12 5 9c1-1 2-1 3-1-1-2 1-5 4-5s5 3 4 5c1 0 2 0 3 1 2 3 0 7-7 6Zm0 0-3-4m3 4 3-4"/>'],
+    ["Tofu", '<path d="m3 8 9-5 9 5v9l-9 5-9-5V8Zm0 0 9 5 9-5m-9 5v9"/>'],
+    ["Very spicy food", '<path d="M17 7c4 1 3 6 0 9s-8 4-13 3c5-2 6-4 7-8 1-3 3-5 6-4Zm0 0c0-2 1-3 3-4"/>'],
+    ["Onions", '<path d="M12 3v4m-3-4 3 4 3-4m-3 4c-2 3-7 5-7 9a7 5 0 0 0 14 0c0-4-5-6-7-9Zm0 0c-2 4-5 9-2 12m2-12c2 4 5 9 2 12"/>'],
+  ],
+  allergies: [
+    ["Peanuts", '<path d="M8 6c3-4 9-1 8 3l-1 3c3 4 0 8-4 8-4 0-6-3-5-6l2-3c-1-2-1-4 0-5Zm1 4 5 1m-7 4 8 2M12 6l-1 3m0 6-1 3"/>'],
+    ["Tree nuts", '<path d="M12 4c1 4 7 5 7 10a7 7 0 0 1-14 0c0-5 6-6 7-10Zm0 4c-3 4-4 7-2 10m3-8c2 3 2 5 1 7"/>'],
+    ["Dairy", '<path d="M8 3h8v4l3 4v10H5V11l3-4V3Zm0 4h8M5 11h14M9 15h6"/>'],
+    ["Eggs", '<path d="M12 3c3 0 7 6 7 11a7 7 0 0 1-14 0c0-5 4-11 7-11Z"/>'],
+    ["Fish", '<path d="M3 12c4-5 9-6 13-1l5-4v10l-5-4c-4 5-9 4-13-1Zm5 0h.01"/>'],
+    ["Shellfish", '<path d="M12 20c-4-3-9-6-9-11 0-2 2-3 4-3 1-3 4-3 5-1 1-2 4-2 5 1 2 0 4 1 4 3 0 5-5 8-9 11Zm0-1V8m-1 10L7 9m6 9 4-9"/>'],
+  ],
+};
+const CHECK_SVG = '<svg class="fchip-check" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4 10-10"/></svg>';
+
+/* Dislikes and allergies: what you've typed in sits above the box as green chips you can remove;
+   the box suggests common foods as you type; the six presets toggle on and off with a check. */
 function tagPicker(field, placeholder) {
   const chosen = state.prefs[field].filter((v) => v !== TAG_NONE[field]);
-  const quick = TAG_SOURCES[field]().filter((o) => !chosen.includes(o)).slice(0, 6);
+  const presets = FOOD_PRESETS[field] || [];
+  const presetNames = presets.map(([n]) => n.toLowerCase());
+  const custom = chosen.filter((v) => !presetNames.includes(v.toLowerCase()));
   const quote = (o) => o.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/"/g, "&quot;");
   return `
     <div class="tag-picker">
-      ${chosen.length ? `<div class="tags">${chosen.map((v) => `
-        <span class="tag">${escapeHtml(v)}<button type="button" aria-label="Remove ${escapeHtml(v)}" onclick="removeTag('${field}', '${quote(v)}')">×</button></span>`).join("")}</div>` : ""}
+      ${custom.length ? `<div class="fchips custom">${custom.map((v) => `
+        <button type="button" class="fchip on" aria-label="Remove ${escapeHtml(v)}" onclick="removeTag('${field}', '${quote(v)}')"><span>${escapeHtml(v)}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>`).join("")}</div>` : ""}
       <div class="tag-search">
-        <input id="tagInput-${field}" type="text" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="tagMenu-${field}"
-          placeholder="${escapeHtml(placeholder)}" oninput="tagSuggest('${field}')" onfocus="tagSuggest('${field}')"
-          onkeydown="tagKey(event, '${field}')" onblur="setTimeout(() => tagHide('${field}'), 150)">
+        <div class="tag-entry">
+          <input id="tagInput-${field}" type="text" autocomplete="off" maxlength="64" role="combobox" aria-expanded="false" aria-controls="tagMenu-${field}"
+            placeholder="${escapeHtml(placeholder)}" oninput="tagSuggest('${field}')" onfocus="tagSuggest('${field}')"
+            onkeydown="tagKey(event, '${field}')" onblur="setTimeout(() => tagHide('${field}'), 150)">
+          <button type="button" class="tag-add" onclick="addTyped('${field}')">Add</button>
+        </div>
         <div class="tag-menu" id="tagMenu-${field}" role="listbox" hidden></div>
       </div>
-      ${quick.length ? `<div class="chips quick-add"><span class="small-text muted">Common:</span>${quick.map((o) => `<button type="button" class="chip" onclick="addTag('${field}', '${quote(o)}')">+ ${escapeHtml(o)}</button>`).join("")}</div>` : ""}
+      <div class="fchips">${presets.map(([name, svg]) => {
+        const on = chosen.some((v) => v.toLowerCase() === name.toLowerCase());
+        return `<button type="button" class="fchip ${on ? "on" : ""}" aria-pressed="${on}" onclick="${on ? "removeTag" : "addTag"}('${field}', '${quote(name)}')"><svg viewBox="0 0 24 24" aria-hidden="true">${svg}</svg><span>${escapeHtml(name)}</span>${CHECK_SVG}</button>`;
+      }).join("")}</div>
     </div>`;
+}
+
+function addTyped(field) {
+  const input = document.getElementById(`tagInput-${field}`);
+  const text = (input ? input.value : "").trim();
+  if (!text) return toast("Type a food first, then tap Add.");
+  addTag(field, text);
 }
 
 function tagSuggest(field) {
@@ -1422,7 +1499,7 @@ function tagSuggest(field) {
   Object.assign(tagPick, { field, active: 0, options });
   menu.innerHTML = options.map((o, i) => {
     const add = o.startsWith("__add__");
-    const label = add ? `Add “${escapeHtml(o.slice(7))}”` : escapeHtml(o);
+    const label = add ? `Add "${escapeHtml(o.slice(7))}"` : escapeHtml(o);
     return `<div class="tag-option ${i === 0 ? "active" : ""} ${add ? "add" : ""}" role="option" data-i="${i}"
       onmousedown="event.preventDefault(); tagChoose('${field}', ${i})">${label}</div>`;
   }).join("");
@@ -1505,7 +1582,7 @@ function finishPrefs() {
 function answerTaste(id, answer) {
   state.tasteAnswers[id] = answer;
   const r = SIM.exampleRecipes.find((x) => x.id === id);
-  log("Setup", `Example recipe “${r.name}” (${r.cuisine}): ${answer === "yes" ? "Yes" : "No"}`);
+  log("Setup", `Example recipe "${r.name}" (${r.cuisine}): ${answer === "yes" ? "Yes" : "No"}`);
   render();
 }
 
@@ -1537,7 +1614,7 @@ function scanReceipt() {
     const r = AI.readReceipt();
     const perishables = r.lines.filter((l) => l.kind === "perishable").length;
     const pantry = r.lines.filter((l) => l.kind === "pantry").map((l) => l.raw);
-    log("AI", `Read receipt: ${perishables} perishables found, 1 unclear line (“${SIM.unclearQuestion.raw}”), pantry staples skipped (${pantry.join(", ")})`);
+    log("AI", `Read receipt: ${perishables} perishables found, 1 unclear line ("${SIM.unclearQuestion.raw}"), pantry staples skipped (${pantry.join(", ")})`);
     log("AI", `Asked: ${SIM.unclearQuestion.question}`);
     render();
   }, 1300);
@@ -1553,17 +1630,17 @@ function answerUnclear(answer) {
 
   if (answer === "yes") {
     spinach.status = "confirmed";
-    log("Inventory", `Receipt line “${uq.raw}”: confirmed as ${uq.guess}`);
+    log("Inventory", `Receipt line "${uq.raw}": confirmed as ${uq.guess}`);
   } else if (answer === "no") {
-    log("Inventory", `Receipt line “${uq.raw}”: answered No (not ${uq.guess})`);
+    log("Inventory", `Receipt line "${uq.raw}": answered No (not ${uq.guess})`);
   } else if (answer.startsWith("Not food")) {
     state.inventory = state.inventory.filter((i) => i.id !== "spinach");
-    log("Inventory", `Receipt line “${uq.raw}”: not a perishable, left out`);
+    log("Inventory", `Receipt line "${uq.raw}": not a perishable, left out`);
   } else {
     spinach.name = answer;
     spinach.id = answer.toLowerCase().replace(/[^a-z]+/g, "-");   // no longer counts as spinach in recipes
     spinach.status = "corrected";
-    log("Inventory", `Receipt line “${uq.raw}”: corrected to ${answer}`);
+    log("Inventory", `Receipt line "${uq.raw}": corrected to ${answer}`);
   }
   render();
 }
@@ -1637,7 +1714,7 @@ async function replaceUnavailable() {
     let next = null;
     try { next = (await recipeRequest("/api/recipes/next", {}, onScreenIds())).results[0] || null; } catch {}
     replaceInLists(e.recipeId, next);
-    log("AI", `Replaced “${old.name}” on tonight's list: it needed food you no longer have${next ? `. New pick: “${recipeById(next.recipeId).name}”` : ""}`);
+    log("AI", `Replaced "${old.name}" on tonight's list: it needed food you no longer have${next ? `. New pick: "${recipeById(next.recipeId).name}"` : ""}`);
   }
   if (state.screen === "home" && state.home.mode === "tonight") render();
 }
@@ -1737,13 +1814,13 @@ function backToTonight() {
 
 function runSearch() {
   state.home.query = document.getElementById("searchBox").value;
-  applySearch(state.home.query.trim() ? `Searched “${state.home.query.trim()}”` : null);
+  applySearch(state.home.query.trim() ? `Searched "${state.home.query.trim()}"` : null);
 }
 
 function tapFilterChip(name) {
   state.home.chip = state.home.chip === name ? null : name;
   state.home.query = document.getElementById("searchBox").value;
-  applySearch(`${state.home.chip ? "Tapped" : "Turned off"} filter chip “${name}”`);
+  applySearch(`${state.home.chip ? "Tapped" : "Turned off"} filter chip "${name}"`);
 }
 
 async function applySearch(action) {
@@ -1752,7 +1829,7 @@ async function applySearch(action) {
   if (!h.query.trim() && !h.chip) {
     showTonight("Search cleared");
   } else {
-    const label = [h.query.trim() && `“${h.query.trim()}”`, h.chip].filter(Boolean).join(" + ");
+    const label = [h.query.trim() && `"${h.query.trim()}"`, h.chip].filter(Boolean).join(" + ");
     let results;
     if (BACKEND.available) {
       const ticket = (state.searchTicket = (state.searchTicket || 0) + 1);
@@ -1786,7 +1863,7 @@ function openRecipe(id) {
   state.currentRecipe = id;
   if (state.screen !== "recipe") state.recipeFrom = ["saved", "shopping", "perishables"].includes(state.screen) ? state.screen : "home";
   state.review = { swapFor: null, swapTitle: "", pickDislike: false, notice: "" };
-  log("Recipe", `Opened “${r.name}” (${matchPercent(id)}% match, ${r.minutes} min, predicted ${r.predictedRating})`);
+  log("Recipe", `Opened "${r.name}" (${matchPercent(id)}% match, ${r.minutes} min, predicted ${r.predictedRating})`);
   const check = AI.freshnessCheckFor(id);
   if (check && !state.freshnessAnswers[check.invId]) log("AI", `Asked freshness check: ${check.question}`);
   go("recipe");
@@ -1817,7 +1894,7 @@ function markMissing(key) {
   mods[key] = { status: "missing" };
   const item = state.inventory.find((i) => i.id === ing.invId);
   if (item) item.status = "missing";
-  log("Inventory", `Marked ${ing.name} as Missing in “${recipeById(state.currentRecipe).name}” (removed from inventory; match ${before}% → ${matchPercent(state.currentRecipe)}%)`);
+  log("Inventory", `Marked ${ing.name} as Missing in "${recipeById(state.currentRecipe).name}" (removed from inventory; match ${before}% → ${matchPercent(state.currentRecipe)}%)`);
   const { allowed } = AI.swapOptions(key);
   log("AI", `Suggested swaps for ${ing.name}: ${allowed.map((o) => o.name).join(", ")}`);
   state.review.swapFor = key;
@@ -1873,7 +1950,7 @@ function chooseSwap(key, index) {
   state.review.notice = sub.leftOut
     ? `Recipe updated: leaving out the ${ing.name.toLowerCase()}. Steps will reflect this.`
     : `Recipe updated to use ${sub.name.toLowerCase()} instead of ${ing.name.toLowerCase()}. Steps will reflect this.`;
-  log("Recipe", `Swapped ${ing.name} → ${sub.name} in “${recipeById(state.currentRecipe).name}” (grocery match ${before}% → ${matchPercent(state.currentRecipe)}%)`);
+  log("Recipe", `Swapped ${ing.name} → ${sub.name} in "${recipeById(state.currentRecipe).name}" (grocery match ${before}% → ${matchPercent(state.currentRecipe)}%)`);
   render();
 }
 
@@ -1913,7 +1990,7 @@ function cookNow() {
   const r = recipeById(state.currentRecipe);
   const changes = currentIngredients(r.id).filter((i) => i.swappedFrom || i.markedMissing)
     .map((i) => (i.swappedFrom ? `${i.swappedFrom} → ${i.name}` : `${i.name} missing`));
-  log("Recipe", `Tapped Cook now: “${r.name}” (${matchPercent(r.id)}% match${changes.length ? "; changes: " + changes.join(", ") : ""})`);
+  log("Recipe", `Tapped Cook now: "${r.name}" (${matchPercent(r.id)}% match${changes.length ? "; changes: " + changes.join(", ") : ""})`);
   startCooking();
 }
 
@@ -1945,12 +2022,12 @@ async function saveForLater() {
   }
   replaceInLists(id, replacement);
   state.home.highlight = replacement && replacement.recipeId;
-  log("Recipe", `Saved “${r.name}” for later (moved to Saved list)`);
+  log("Recipe", `Saved "${r.name}" for later (moved to Saved list)`);
   if (replacement) {
-    log("AI", `Replaced it on home with “${recipeById(replacement.recipeId).name}” (${matchPercent(replacement.recipeId)}% match; reason: “${replacement.reason}”)`);
+    log("AI", `Replaced it on home with "${recipeById(replacement.recipeId).name}" (${matchPercent(replacement.recipeId)}% match; reason: "${replacement.reason}")`);
   }
   go("home");
-  toast(`Saved “${r.name}” for later.${replacement ? " Here's a new suggestion in its place." : ""}`);
+  toast(`Saved "${r.name}" for later.${replacement ? " Here's a new suggestion in its place." : ""}`);
 }
 
 /* Feedback prompts: Too hard, Too long, Don't like an ingredient, Not in the mood, Show similar */
@@ -1971,18 +2048,18 @@ async function giveFeedback(n) {
     } else {
       list = AI.similarTo(id);
     }
-    log("Feedback", `“Show similar” on “${r.name}”`);
+    log("Feedback", `"Show similar" on "${r.name}"`);
     showRecipes(list, { mode: "similar", title: `Similar to ${r.name}`, subtitle: "Still ranked by what you have and what's expiring soon", why: "Show similar" });
     state.home.highlight = null;
     go("home");
     return;
   }
-  replaceAfterFeedback(prompt, id, null, `“${prompt}” on “${r.name}”`);
+  replaceAfterFeedback(prompt, id, null, `"${prompt}" on "${r.name}"`);
 }
 
 function dislikeIngredient(key) {
   const ing = ingredientByKey(key);
-  replaceAfterFeedback("Don't like an ingredient", state.currentRecipe, key, `“Don't like an ingredient” (${ing.name}) on “${recipeById(state.currentRecipe).name}”`);
+  replaceAfterFeedback("Don't like an ingredient", state.currentRecipe, key, `"Don't like an ingredient" (${ing.name}) on "${recipeById(state.currentRecipe).name}"`);
 }
 
 async function replaceAfterFeedback(prompt, id, ingKey, description) {
@@ -2008,11 +2085,11 @@ async function replaceAfterFeedback(prompt, id, ingKey, description) {
     }
     state.home.highlight = replacement.recipeId;
     const n = recipeById(replacement.recipeId);
-    log("AI", `Replaced “${recipeById(id).name}” with “${n.name}” (${n.stepCount} steps, ${n.minutes} min; reason: “${replacement.reason}”)`);
+    log("AI", `Replaced "${recipeById(id).name}" with "${n.name}" (${n.stepCount} steps, ${n.minutes} min; reason: "${replacement.reason}")`);
     message = `Got it. We swapped in ${n.name}.`;
   } else {
     replaceInLists(id, null);
-    log("AI", `No replacement found for “${recipeById(id).name}”; removed it`);
+    log("AI", `No replacement found for "${recipeById(id).name}"; removed it`);
     message = "Got it. We removed that recipe.";
   }
   go("home");
@@ -2023,7 +2100,7 @@ async function replaceAfterFeedback(prompt, id, ingKey, description) {
 function startCooking() {
   state.cook = { recipeId: state.currentRecipe, step: 0, issueOpen: false, issueKey: null, notice: "",
     wentBad: [], wentBadIds: [], usedBeforeBad: [], photo: false, saved: false, process: [], comment: "" };
-  log("Cooking", `Started cooking “${recipeById(state.currentRecipe).name}” (step 1 of ${recipeById(state.currentRecipe).steps.length})`);
+  log("Cooking", `Started cooking "${recipeById(state.currentRecipe).name}" (step 1 of ${recipeById(state.currentRecipe).steps.length})`);
   go("cook");
 }
 
@@ -2046,7 +2123,7 @@ function cookBack() {
 function openIssue() {
   state.cook.issueOpen = true;
   state.cook.issueKey = null;
-  log("Cooking", `Tapped “Ingredient issue?” on step ${state.cook.step + 1}`);
+  log("Cooking", `Tapped "Ingredient issue?" on step ${state.cook.step + 1}`);
   render();
 }
 
@@ -2065,7 +2142,7 @@ function reportIssue(type) {
   const c = state.cook;
   const ing = currentIngredients(c.recipeId).find((i) => i.key === c.issueKey);
   const label = type === "wentBad" ? "Went bad, threw it out" : "Don't have it";
-  log("Cooking", `Ingredient issue on step ${c.step + 1}: ${ing.name}: “${label}”`);
+  log("Cooking", `Ingredient issue on step ${c.step + 1}: ${ing.name}: "${label}"`);
 
   const item = state.inventory.find((i) => i.id === ing.invId);
   if (item) {
@@ -2075,7 +2152,7 @@ function reportIssue(type) {
   if (type === "wentBad") {
     c.wentBad.push(ing.name.toLowerCase());
     if (ing.invId) c.wentBadIds.push(ing.invId);
-    log("Inventory", `Spoilage data recorded: ${ing.name} went bad (estimate was “${item ? item.freshness : "n/a"}”), used to improve future freshness estimates`);
+    log("Inventory", `Spoilage data recorded: ${ing.name} went bad (estimate was "${item ? item.freshness : "n/a"}"), used to improve future freshness estimates`);
   }
 
   // Simulated AI adaptation from simulated_responses.js; fall back to leaving it out
@@ -2114,7 +2191,7 @@ function cookDone() {
   c.usedBeforeBad = unique.filter((i) => ["urgent", "soon"].includes(i.urgency)).map((i) => i.name.toLowerCase().replace("baby ", ""));
   unique.forEach((i) => { i.status = "used"; });
   c.used = unique.map((i) => i.id);
-  log("Cooking", `Tapped Done: finished cooking “${r.name}” (cooking flow completed)`);
+  log("Cooking", `Tapped Done: finished cooking "${r.name}" (cooking flow completed)`);
   log("Inventory", `Deducted used ingredients: ${unique.map((i) => i.name).join(", ") || "none"}`);
   log("AI", `Completion summary: used before they went bad: ${c.usedBeforeBad.join(", ") || "none"}${c.wentBad.length ? `; went bad: ${c.wentBad.join(", ")}` : ""}`);
   c.usedItems = unique.map((i) => ({ id: i.id, name: i.name, emoji: i.emoji, urgency: i.urgency }));
@@ -2174,7 +2251,7 @@ function saveToCookbook() {
   c.saved = true;
   updateCookbookEntry();
   const entry = state.cookbook[state.cookbook.length - 1];
-  log("Cooking", `Saved “${entry.name}” to cookbook${entry.swaps.length ? ` with changes: ${entry.swaps.join("; ")}` : ""}${entry.photo ? " (with photo)" : ""}`);
+  log("Cooking", `Saved "${entry.name}" to cookbook${entry.swaps.length ? ` with changes: ${entry.swaps.join("; ")}` : ""}${entry.photo ? " (with photo)" : ""}`);
   render();
 }
 
@@ -2197,7 +2274,7 @@ function toggleProcess(n) {
 function finishWrapUp() {
   const c = state.cook;
   c.comment = document.getElementById("processComment").value.trim();
-  log("Feedback", `Cooking-process feedback: ${c.process.join(", ") || "no prompts tapped"}${c.comment ? `; comment: “${c.comment}”` : ""}`);
+  log("Feedback", `Cooking-process feedback: ${c.process.join(", ") || "no prompts tapped"}${c.comment ? `; comment: "${c.comment}"` : ""}`);
   log("Cooking", `Cooking outcome: completed with Done${c.photo ? ", photo added" : ", no photo"}${c.saved ? ", saved to cookbook" : ""}`);
   const notes = [c.process.join(", "), c.comment].filter(Boolean).join(". ");
   if (notes) patchMeal(c.mealId, { notes });
@@ -2308,7 +2385,7 @@ function openFollowUp(pending) {
   state.follow = { taste: null, recipe: [], ingredients: {}, still: {}, comment: "", meal };
   // Anything the user already threw out while cooking arrives pre-answered as "Went bad"
   state.inventory.filter((i) => meal.wentBadIds.includes(i.id)).forEach((i) => { state.follow.ingredients[i.id] = "Went bad"; });
-  log("Follow-up", `Opened the follow-up for “${meal.recipeName}”${pending ? " (cooked on an earlier visit)" : ""}`);
+  log("Follow-up", `Opened the follow-up for "${meal.recipeName}"${pending ? " (cooked on an earlier visit)" : ""}`);
   go("followUp");
 }
 
@@ -2316,7 +2393,7 @@ async function skipFollowUp() {
   const meal = state.follow.meal;
   await patchMeal(meal.id, { skipFollowUp: true });
   state.pendingFollowUp = null;
-  log("Follow-up", `Skipped the follow-up for “${meal.recipeName}”`);
+  log("Follow-up", `Skipped the follow-up for "${meal.recipeName}"`);
   keepCooking();
 }
 
@@ -2347,21 +2424,21 @@ function answerIngredient(id, answer) {
     if (answer === "Some left") {
       const back = { ...makeUserItem(u.name, "some", "soon", "Left over after cooking"), id };
       state.inventory.push(back);
-      log("Inventory", `${u.name}: “Some left”. Back on the list (use within a few days)`);
+      log("Inventory", `${u.name}: "Some left". Back on the list (use within a few days)`);
     } else {
-      log("Inventory", `${u.name}: “${answer}”${answer === "Went bad" ? " (recorded as spoilage data)" : ""}`);
+      log("Inventory", `${u.name}: "${answer}"${answer === "Went bad" ? " (recorded as spoilage data)" : ""}`);
     }
     return render();
   }
   if (answer === "Went bad") {
     item.status = "spoiled";
-    log("Inventory", `${item.name}: “Went bad”. Recorded as spoilage data (estimate was “${item.freshness}”)`);
+    log("Inventory", `${item.name}: "Went bad". Recorded as spoilage data (estimate was "${item.freshness}")`);
   } else if (answer === "Some left") {
     item.status = "confirmed";
-    log("Inventory", `${item.name}: “Some left”. Kept in inventory (a little is still in the fridge)`);
+    log("Inventory", `${item.name}: "Some left". Kept in inventory (a little is still in the fridge)`);
   } else {
     item.status = "used";
-    log("Inventory", `${item.name}: “${answer}”. Removed from inventory`);
+    log("Inventory", `${item.name}: "${answer}". Removed from inventory`);
   }
   render();
 }
@@ -2371,7 +2448,7 @@ function answerStill(id, answer) {
   state.follow.comment = document.getElementById("followComment").value;
   state.follow.still[id] = answer;
   item.status = answer === "Still have it" ? "confirmed" : "missing";
-  log("Inventory", `Still have these? ${item.name}: “${answer}”${answer === "It's gone" ? " (removed from inventory)" : " (kept in inventory)"}`);
+  log("Inventory", `Still have these? ${item.name}: "${answer}"${answer === "It's gone" ? " (removed from inventory)" : " (kept in inventory)"}`);
   render();
 }
 
@@ -2382,8 +2459,8 @@ async function saveFollowUp() {
   const r = recipeById(f.meal.recipeId) || { name: f.meal.recipeName, predictedRating: null };
   f.comment = document.getElementById("followComment").value.trim();
   const taste = f.taste === null ? null : F.tasteOptions[f.taste];
-  log("Feedback", `Follow-up saved: taste ${taste ? taste.label : "not answered"}; recipe: ${f.recipe.join(", ") || "none"}${f.comment ? `; comment: “${f.comment}”` : ""}`);
-  log("AI", `Learning from feedback: ${taste ? `rated ${taste.score}/5` : "no taste rating given"}${f.recipe.includes("Make again") ? "; “Make again”: will suggest this recipe again" : ""}${f.recipe.includes("Took longer") ? "; “Took longer”: will favor quicker recipes" : ""}`);
+  log("Feedback", `Follow-up saved: taste ${taste ? taste.label : "not answered"}; recipe: ${f.recipe.join(", ") || "none"}${f.comment ? `; comment: "${f.comment}"` : ""}`);
+  log("AI", `Learning from feedback: ${taste ? `rated ${taste.score}/5` : "no taste rating given"}${f.recipe.includes("Make again") ? "; 'Make again': will suggest this recipe again" : ""}${f.recipe.includes("Took longer") ? "; 'Took longer': will favor quicker recipes" : ""}`);
 
   // Live: save it with the meal, then show progress from the person's own history
   if (BACKEND.available && BACKEND.signedIn) {
@@ -2435,7 +2512,7 @@ async function saveFollowUp() {
     mealsCookedAtHome: state.stats.mealsCookedAtHome,
     averageRating: (state.stats.ratingsSum / state.stats.ratingsCount).toFixed(1) + " / 5",
   };
-  log("Progress", `Opened “Your FridgeFit Progress”: ${state.progress.itemsUsedBeforeBad} items used before they went bad, ${state.progress.mealsCookedAtHome} meals cooked at home, average rating ${state.progress.averageRating} (simulated numbers)`);
+  log("Progress", `Opened "Your FridgeFit Progress": ${state.progress.itemsUsedBeforeBad} items used before they went bad, ${state.progress.mealsCookedAtHome} meals cooked at home, average rating ${state.progress.averageRating} (simulated numbers)`);
   go("progress");
   toast(F.thanks);
 }

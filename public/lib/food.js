@@ -347,6 +347,32 @@
   }
   const dietNote = (diet) => (DIETS[diet] && DIETS[diet].note) || "";
 
-  const api = { DIET_OPTIONS, dietBlocks, dietBlocksFood, carbShare, dietNote, adjustShelfLife, termRegex, dislikeHits, COMMON_ALLERGIES, COMMON_DISLIKES, standardName, sameFood, sameStandard, isPantryStaple, allergensFor, allergyHits, dislikesFor, isHighRisk, ALLERGY_RULES, DISLIKE_RULES };
+  /* ----------------------------- cuisines ----------------------------- */
+  // What each cuisine people can pick covers in the recipe catalog (TheMealDB names areas by
+  // country: "Thai", "India", "Saudi Arabian"...). Anything not listed matches by its own name.
+  const CUISINE_GROUPS = {
+    "East & Southeast Asian": ["Asian", "Chinese", "Japanese", "Korean", "Thai", "Vietnamese", "Malaysian", "Filipino", "Indonesian"],
+    "Middle Eastern": ["Middle Eastern", "Saudi Arabian", "Syrian", "Lebanese", "Turkish", "Egyptian", "Moroccan", "Tunisian", "Algerian", "Iranian"],
+    Mediterranean: ["Mediterranean", "Greek", "Spanish", "Italian", "Middle Eastern", "Moroccan", "Turkish", "Lebanese"],
+    French: ["French", "France"],
+    Indian: ["Indian", "India"],
+    Caribbean: ["Caribbean", "Jamaican"],
+    Ethiopian: ["Ethiopian", "African"],
+    Mexican: ["Mexican"],
+    Italian: ["Italian"],
+    American: ["American", "United States"],
+    "Latin American": ["Mexican", "Argentina", "Venezuela", "Uruguayan", "Brazilian", "Peruvian", "Colombian"],
+    African: ["African", "Ethiopian", "Algerian", "Moroccan", "Egyptian", "Kenyan", "Nigerian"],
+    European: ["European", "British", "France", "French", "Netherlands", "Norway", "Slovakia", "Spanish", "Italian", "Greek", "Polish", "Irish"],
+    Asian: ["Asian", "Chinese", "Japanese", "Korean", "Thai", "Vietnamese", "Malaysian", "Indian", "India"],
+  };
+  // Does liking this pick mean liking a recipe of that cuisine?
+  function cuisineCovers(pick, cuisine) {
+    if (!pick || !cuisine) return false;
+    const p = String(pick).toLowerCase(), c = String(cuisine).toLowerCase();
+    return p === c || (CUISINE_GROUPS[pick] || []).some((x) => x.toLowerCase() === c);
+  }
+
+  const api = { CUISINE_GROUPS, cuisineCovers, DIET_OPTIONS, dietBlocks, dietBlocksFood, carbShare, dietNote, adjustShelfLife, termRegex, dislikeHits, COMMON_ALLERGIES, COMMON_DISLIKES, standardName, sameFood, sameStandard, isPantryStaple, allergensFor, allergyHits, dislikesFor, isHighRisk, ALLERGY_RULES, DISLIKE_RULES };
   (typeof window !== "undefined" ? window : globalThis).FFFood = api;
 })();
