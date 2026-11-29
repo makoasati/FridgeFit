@@ -46,6 +46,7 @@ function applyHistory(h) {
   state.history = h;
   state.liked = h.liked;
   state.disliked = h.disliked;
+  state.learned = h.learned || {};
   state.recentRatings = h.recentRatings;
   state.recentlyCooked = h.recentlyCooked || [];
   state.pendingFollowUp = h.pendingFollowUp;
@@ -272,7 +273,7 @@ screens.account = () => {
       <button class="menu-item" onclick="go('quizPrefs')">${icon("utensils")}<span>Tastes and allergies</span><span class="chev">${icon("chev")}</span></button>
       <button class="menu-item" onclick="go('addGroceries')">${icon("receipt")}<span>Add groceries</span><span class="chev">${icon("chev")}</span></button>
       ${state.history && state.history.progress.mealsCooked ? `<button class="menu-item" onclick="openProgress()">${icon("trend")}<span>Your progress</span><span class="chev">${icon("chev")}</span></button>` : ""}
-      ${BACKEND.user && BACKEND.user.admin ? `<button class="menu-item" onclick="openAdmin()">${icon("tools")}<span>Gmail beta requests (admin)</span><span class="chev">${icon("chev")}</span></button>` : ""}
+      ${BACKEND.user && BACKEND.user.admin ? `<button class="menu-item" onclick="openAdmin()">${icon("tools")}<span>Admin: Gmail beta, inbox, metrics</span><span class="chev">${icon("chev")}</span></button>` : ""}
       <button class="menu-item" onclick="openHelp('account')">${icon("book")}<span>How FridgeFit works</span><span class="chev">${icon("chev")}</span></button>
       <button class="menu-item" onclick="signOut()">${icon("signOut")}<span>Sign out</span></button>
     </div>
@@ -349,7 +350,32 @@ async function openAdmin() {
   await loadAdmin();
 }
 
+async function loadMetrics() {
+  try {
+    const res = await apiFetch("/api/admin/metrics");
+    if (res.ok) { ADMIN.metrics = await res.json(); if (state.screen === "admin") render(); }
+  } catch {}
+}
+
+function metricsCard() {
+  const m = ADMIN.metrics;
+  if (!m) return "";
+  const show = (v, target) => (v === null ? "<span class='muted'>no data yet</span>" : `<b>${v}%</b>${target ? ` <span class="muted">(target ${target}%)</span>` : ""}`);
+  return `
+    <h3 class="section-label">Is the AI learning? (last ${m.days} days)</h3>
+    <div class="card account-card">
+      <div class="row-between"><span class="muted">People active</span><b>${m.people}</b></div>
+      <div class="row-between"><span class="muted">Tonight suggestion sets</span><b>${m.suggestionSets}</b></div>
+      <div class="row-between"><span class="muted">Meals cooked (from suggestions)</span><b>${m.mealsCooked} (${m.mealsFromSuggestions})</b></div>
+      <div class="row-between"><span class="muted">Cook rate</span>${show(m.cookRate, 60)}</div>
+      <div class="row-between"><span class="muted">Precision@3 (cooked within 2 days)</span>${show(m.precisionAt3)}</div>
+      <div class="row-between"><span class="muted">Freshness within 2 days</span>${show(m.freshnessWithin2Days, 80)}</div>
+      <div class="row-between"><span class="muted">Sets with a new-to-you recipe</span>${show(m.newRecipeShare, 20)}</div>
+    </div>`;
+}
+
 async function loadAdmin() {
+  loadMetrics();
   try {
     const res = await apiFetch("/api/admin/gmail");
     const data = await res.json();
@@ -410,5 +436,6 @@ screens.admin = () => {
     ${L.requests.some((r) => r.status !== "requested") ? `<h3 class="section-label">Decided</h3>${L.requests.filter((r) => r.status !== "requested").map(row).join("")}` : ""}
     <p class="small-text muted">Removing someone here hides Gmail in their app. Also remove them from Google Cloud's test users to free the spot.</p>
     ${typeof inboxAdminCard === "function" ? inboxAdminCard() : ""}
+    ${metricsCard()}
     <button class="btn ghost block" onclick="go('account')">Back</button>`;
 };

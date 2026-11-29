@@ -223,6 +223,27 @@
     return HIGH_RISK.test(standardName(name)) || /\b(leftover|cooked|deli|fish|seafood|meat)\b/i.test(String(name || ""));
   }
 
-  const api = { standardName, sameFood, sameStandard, isPantryStaple, allergensFor, allergyHits, dislikesFor, isHighRisk, ALLERGY_RULES, DISLIKE_RULES };
+  /* ----------------------------- learned shelf life ----------------------------- */
+  // Blend what this person's food actually did into an estimate (Assignment #3: "a shelf life lookup,
+  // adjusted by user outcomes"). shelfLife comes from the server (lib/learn.js), keyed by standard name:
+  // { spoiledAfter: typical day it went bad, usedBy: longest it lasted and still got used, n }.
+  // Shortens when their food went bad sooner. Lengthens only low-risk food, by at most 25%, and only
+  // when it was always used and never went bad.
+  function adjustShelfLife({ minDays, maxDays, name, highRisk }, shelfLife) {
+    if (!Number.isFinite(maxDays) || !shelfLife) return { minDays, maxDays, learned: false };
+    const seen = shelfLife[standardName(name)];
+    if (!seen || !seen.n) return { minDays, maxDays, learned: false };
+    const weight = Math.min(0.6, 0.2 * seen.n);                     // more history, more trust; never all of it
+    let max = maxDays;
+    if (Number.isFinite(seen.spoiledAfter) && seen.spoiledAfter < maxDays) {
+      max = Math.round((1 - weight) * maxDays + weight * Math.max(0, seen.spoiledAfter - 1));   // a day of margin
+    } else if (!(highRisk || isHighRisk(name)) && Number.isFinite(seen.usedBy) && seen.usedBy > maxDays && !Number.isFinite(seen.spoiledAfter)) {
+      max = Math.min(Math.round(maxDays * 1.25), Math.round((1 - weight) * maxDays + weight * seen.usedBy));
+    }
+    if (max === maxDays) return { minDays, maxDays, learned: false };
+    return { minDays: Number.isFinite(minDays) ? Math.min(minDays, max) : minDays, maxDays: max, learned: true };
+  }
+
+  const api = { adjustShelfLife, standardName, sameFood, sameStandard, isPantryStaple, allergensFor, allergyHits, dislikesFor, isHighRisk, ALLERGY_RULES, DISLIKE_RULES };
   (typeof window !== "undefined" ? window : globalThis).FFFood = api;
 })();

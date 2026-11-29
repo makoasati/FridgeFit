@@ -519,6 +519,9 @@ function expiringNames() {
 /* Replace the home list and log every recipe shown, with its context */
 function showRecipes(list, { mode, title, subtitle, why }) {
   Object.assign(state.home, { list, mode, title, subtitle, highlight: null });
+  // Remember where each shown recipe came from, so a cooked meal can be linked to its recommendation
+  state.recFrom = state.recFrom || {};
+  for (const e of list) state.recFrom[e.recipeId] = { source: mode, recId: mode === "tonight" ? state.home.recId || null : null };
   const ctx = `${todayName()}, ${minutesTonight()} min tonight, expiring soon: ${expiringNames().join(", ") || "none"}`;
   const cards = list.map((e) => {
     const r = recipeById(e.recipeId);
@@ -1399,6 +1402,7 @@ function rankContext(extraExclude = []) {
     exclude: [...new Set([...state.saved, ...state.rejected, ...(state.recentlyCooked || []).slice(0, 3), ...extraExclude])],
     liked: state.liked || {},
     disliked: state.disliked || {},
+    learned: state.learned || {},
   };
 }
 
@@ -1437,7 +1441,7 @@ async function realTonight() {
     log("AI", `Real AI failed (${data.aiError}). Showing the top matches from your groceries instead.`);
     toast("The AI didn't answer, so these are your top matches.");
   }
-  return { picks, model: data.model || null };
+  return { picks, model: data.model || null, recId: data.recId || null };
 }
 
 async function loadRealTonight(why) {
@@ -1449,6 +1453,7 @@ async function loadRealTonight(why) {
     const answer = await realTonight();
     picks = answer.picks;
     state.tonightSource = answer.model;
+    state.home.recId = answer.recId;
   } catch (error) {
     if (ticket !== state.tonightTicket) return;
     log("AI", `Couldn't load tonight's recipes (${error.message})`);
@@ -1863,7 +1868,9 @@ async function saveMeal() {
     .map((i) => (i.leftOut ? `left out ${i.swappedFrom}` : `${i.swappedFrom} → ${i.name}`));
   try {
     const res = await apiFetch("/api/meals", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ recipeId: c.recipeId, recipeName: recipeById(c.recipeId).name, usedItems: c.usedItems, swaps, wentBad: c.wentBad }) });
+      body: JSON.stringify({ recipeId: c.recipeId, recipeName: recipeById(c.recipeId).name, usedItems: c.usedItems, swaps, wentBad: c.wentBad,
+        source: ((state.recFrom || {})[c.recipeId] || {}).source || (state.saved.includes(c.recipeId) ? "saved" : null),
+        recId: ((state.recFrom || {})[c.recipeId] || {}).recId || null }) });
     const data = await res.json();
     if (res.ok) c.mealId = data.id;
   } catch {}

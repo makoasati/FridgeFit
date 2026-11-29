@@ -18,9 +18,10 @@ import {
 import {
   loadMe, saveProfile, syncInventory, syncMarks, logEvent, chargeAI, deleteUserData, addMeal, updateMeal, history,
   gmailAccess, requestGmail, listGmailRequests, decideGmail,
-  listSenders, addSender, removeSender, senderMap, verifySender, seenMessageIds, markSeen, getSetting, setSetting,
+  listSenders, addSender, removeSender, senderMap, verifySender, seenMessageIds, markSeen, getSetting, setSetting, learningMetrics,
 } from "./lib/user-data.js";
 import * as rank from "./lib/rank.js";
+import { learnedForAI, predictRating, globalStats } from "./lib/learn.js";
 import {
   gmailMessageText, gmailHeader, fromIsAuthentic, ownerOf, senderCodeIn, gmailForwardingConfirmation, addressesIn, newSenderCode,
   outlookAuthorizeUrl, OUTLOOK_TOKEN_URL, OUTLOOK_SCOPES, pickOutlookReceipts, outlookMessageText,
@@ -209,7 +210,30 @@ function rankContext(body) {
     exclude: list(body.exclude).map(String).slice(0, 2000),
     liked: body.liked && typeof body.liked === "object" ? body.liked : {},
     disliked: body.disliked && typeof body.disliked === "object" ? body.disliked : {},
+    learned: body.learned && typeof body.learned === "object" ? body.learned : {},
+    global: {},
   };
+}
+
+// Everyone's meals per recipe (cook count, average rating), refreshed every 10 minutes. Gives new
+// people a head start and fills the rating guess on cards. Only counts, never anyone's details.
+const globalCache = { stats: {}, at: 0 };
+async function loadGlobalStats() {
+  if (!store || Date.now() - globalCache.at < 600_000) return globalCache.stats;
+  globalCache.at = Date.now();
+  try {
+    const meals = await store.select("meals", {}, { columns: "recipe_id,rating", order: "cooked_at", desc: true, limit: 5000 });
+    globalCache.stats = globalStats(meals);
+  } catch (error) {
+    writeLog({ type: "data_error", step: "global_stats", error: error.message });
+  }
+  return globalCache.stats;
+}
+
+// Rating guesses on cards (half everyone's rating for the recipe, half this person's for the cuisine)
+function withPredictions(payload, ctx) {
+  for (const r of Object.values(payload.recipes || {})) r.predictedRating = predictRating(r, ctx.learned, ctx.global);
+  return payload;
 }
 
 async function recipeRoute(req, res, job) {
@@ -219,7 +243,9 @@ async function recipeRoute(req, res, job) {
     const body = await readBody(req);
     const catalog = await loadCatalog();
     if (!catalog.length) return sendJson(res, 503, { error: "The recipe catalog hasn't been imported yet (npm run import-recipes)." });
-    sendJson(res, 200, job(catalog, rankContext(body), body));
+    const ctx = rankContext(body);
+    ctx.global = await loadGlobalStats();
+    sendJson(res, 200, withPredictions(job(catalog, ctx, body), ctx));
   } catch (error) {
     writeLog({ type: "recipe_error", path: req.url, error: error.message });
     sendJson(res, 500, { error: "Couldn't load recipes. Try again in a moment." });
@@ -231,11 +257,34 @@ async function recipeRoute(req, res, job) {
 // Its picks are checked again in code: only shortlisted, allowed, different recipes survive,
 // and any gap is filled from the shortlist in order.
 
+// Every recommendation, with its context, as structured data (Assignment #2: "every recipe we
+// recommend, logged with its context"). A cooked meal carries the same recId, so cook rate and
+// precision@3 can be measured: meals with a recId ÷ impressions.
+async function logImpression(req, { source, picks, ctx, model, explored }) {
+  const user = currentUser(req);
+  if (!store || !user) return null;
+  const recId = crypto.randomUUID();
+  const data = {
+    recId, source, model: model || null, explored,
+    recipes: picks.map((e, rank) => ({ id: e.recipe.id, rank, uses: e.match.uses.map((i) => i.name), urgencies: e.match.uses.map((i) => i.urgency) })),
+    context: {
+      day: new Date().getDay(), minutesTonight: ctx.minutesTonight,
+      expiring: ctx.inventory.filter((i) => i.urgency === "urgent" || i.urgency === "soon").map((i) => i.name).slice(0, 20),
+      inventoryCount: ctx.inventory.length, learnedSignals: ctx.learned.signals || 0,
+    },
+  };
+  await logEvent(store, user, { type: "impression", message: `${source}: ${picks.map((e) => e.recipe.name).join(", ")}`, data })
+    .catch((e) => writeLog({ type: "data_error", error: e.message }));
+  return recId;
+}
+
 async function handleTonight(req, res) {
   const config = readConfig();
   const body = await readBody(req);
   const ctx = rankContext(body);
+  ctx.global = await loadGlobalStats();
   const started = Date.now();
+  const tried = new Set([...(ctx.learned.triedRecipeIds || []), ...(ctx.liked.recipeIds || []), ...(ctx.disliked.recipeIds || [])]);
   let catalog;
   try {
     catalog = await loadCatalog();
@@ -243,14 +292,15 @@ async function handleTonight(req, res) {
     return sendJson(res, 500, { error: "Couldn't load recipes. Try again in a moment." });
   }
   const list = rank.shortlist(catalog, ctx, 25);
-  if (list.length < 3) return sendJson(res, 200, { ...rank.tonightFallback(catalog, ctx), model: null, note: "Not enough recipes to choose from." });
+  if (list.length < 3) return sendJson(res, 200, withPredictions({ ...rank.tonightFallback(catalog, ctx), model: null, note: "Not enough recipes to choose from." }, ctx));
   const input = {
     tonight: body.tonight || { minutesAvailable: ctx.minutesTonight },
     preferences: body.preferences || ctx.prefs,
     tasteAnswers: ctx.tasteAnswers,
     perishables: Array.isArray(body.perishables) ? body.perishables.slice(0, 100) : [],
     recentRatings: Array.isArray(body.recentRatings) ? body.recentRatings.slice(0, 10) : [],
-    catalog: rank.forAI(list),
+    learnedFromThisUser: learnedForAI(ctx.learned),
+    catalog: rank.forAI(list).map((r) => ({ ...r, newToUser: !tried.has(r.id) })),
   };
   try {
     const result = await pickTonightRecipes(input, config);
@@ -263,6 +313,13 @@ async function handleTonight(req, res) {
       else dropped.push(p.recipeId);
     }
     for (const e of list) { if (chosen.length >= 3) break; if (!chosen.some((c) => c.recipe.id === e.recipe.id)) chosen.push(e); }
+    // About 1 in 5 suggestions should be something they haven't tried (Assignment #2). Once they have
+    // some history, keep at least one new recipe among the 3, taking the best-ranked new one.
+    let explored = null;
+    if (tried.size && chosen.slice(0, 3).every((c) => tried.has(c.recipe.id))) {
+      const fresh = list.find((e) => !tried.has(e.recipe.id) && !chosen.some((c) => c.recipe.id === e.recipe.id));
+      if (fresh) { chosen.splice(2, 0, fresh); explored = fresh.recipe.id; }
+    }
     writeLog({
       type: "ai_request", step: "tonight_recipes", provider: config.provider, model: result.model,
       latencyMs: Date.now() - started, shortlisted: list.length, dropped,
@@ -271,12 +328,14 @@ async function handleTonight(req, res) {
       usage: result.usage,
     });
     const picks = chosen.slice(0, 3);
-    sendJson(res, 200, {
+    const recId = await logImpression(req, { source: "tonight", picks, ctx, model: result.model, explored });
+    sendJson(res, 200, withPredictions({
       results: picks.map((e) => ({ recipeId: e.recipe.id, reason: e.reason || rank.reasonFor(e.match) })),
       recipes: Object.fromEntries(picks.map((e) => [e.recipe.id, rank.forApp(e.recipe, e.match, e.reason || rank.reasonFor(e.match))])),
       model: result.model,
       guardrailRemoved: dropped,
-    });
+      recId,
+    }, ctx));
   } catch (error) {
     const message = explainError(error);
     writeLog({
@@ -286,7 +345,9 @@ async function handleTonight(req, res) {
     });
     console.error(`AI error: ${message}`);
     // The shortlist is real, ranked recipes: show its top 3 with code-written reasons instead of failing
-    sendJson(res, 200, { ...rank.tonightFallback(catalog, ctx), model: null, aiError: message });
+    const fallbackPicks = rank.shortlist(catalog, ctx, 3);
+    const recId = await logImpression(req, { source: "tonight-fallback", picks: fallbackPicks, ctx, model: null, explored: null });
+    sendJson(res, 200, withPredictions({ ...rank.tonightFallback(catalog, ctx), model: null, aiError: message, recId }, ctx));
   }
 }
 
@@ -1176,6 +1237,10 @@ export async function handler(req, res) {
     if (route === "GET /auth/outlook/callback") return await finishOutlookAuth(req, res);
 
     // Admin: Gmail beta requests (only for ADMIN_EMAILS)
+    if (route === "GET /api/admin/metrics") {
+      if (!isAdmin(currentUser(req))) return sendJson(res, 404, { error: "Not found" });
+      return await withUser(req, res, () => learningMetrics(store));
+    }
     if (route === "GET /api/admin/gmail" || route === "POST /api/admin/gmail") {
       const user = currentUser(req);
       if (!isAdmin(user)) return sendJson(res, 404, { error: "Not found" });
@@ -1190,7 +1255,8 @@ export async function handler(req, res) {
       const message = String(body.message || "").slice(0, 4000);
       writeLog({ type: "ui_event", event: type, message: ON_VERCEL ? undefined : message });
       const user = currentUser(req);
-      if (store && user) await logEvent(store, user, { type, message }).catch((e) => writeLog({ type: "data_error", error: e.message }));
+      const data = body.data && typeof body.data === "object" && JSON.stringify(body.data).length <= 8000 ? body.data : null;
+      if (store && user) await logEvent(store, user, { type, message, data }).catch((e) => writeLog({ type: "data_error", error: e.message }));
       return sendJson(res, 200, { ok: true });
     }
     if (route === "GET /log") return serveLogPage(res);

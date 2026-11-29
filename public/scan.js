@@ -626,6 +626,9 @@ function freshnessBasis(it) {
     else { minDays = uMin; maxDays = uMax; }
     freshnessSource = "usda";
   }
+  // What this person's own food did before (went bad sooner, or always lasted longer)
+  const learned = FFFood.adjustShelfLife({ minDays, maxDays, name: it.canonical || it.name, highRisk: FFFood.isHighRisk(it.name) }, (state.learned || {}).shelfLife);
+  if (learned.learned) { minDays = learned.minDays; maxDays = learned.maxDays; freshnessSource += "+learned"; }
   minDays = Number.isFinite(minDays) ? Math.max(0, Math.round(minDays)) : null;
   maxDays = Number.isFinite(maxDays) ? Math.max(minDays || 0, Math.round(maxDays)) : null;
   return { purchasedOn, minDays, maxDays, freshnessSource };
