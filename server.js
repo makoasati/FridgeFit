@@ -159,6 +159,19 @@ function addCookie(req, res, name, value, maxAgeSeconds) {
   res.setHeader("Set-Cookie", existing ? [].concat(existing, cookie) : [cookie]);
 }
 
+/* What people see when the AI fails. The technical reason (explainError) goes to the logs and the on-screen
+   log; the person gets plain words and a way forward, never an API error. */
+function friendlyError(error) {
+  const text = String(error?.message || "");
+  if (/credit balance|billing|quota|insufficient/i.test(text)) return "FridgeFit's AI is taking a break right now. You can type your groceries in instead, and recipes still work.";
+  if (error instanceof Anthropic.RateLimitError || error?.status === 529 || /overloaded/i.test(text)) return "The AI is busy right now. Try again in a minute, or type your groceries in.";
+  if (error instanceof Anthropic.APIConnectionError) return "We couldn't reach the AI. Check your connection and try again.";
+  if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError || error instanceof Anthropic.NotFoundError) return "FridgeFit's AI isn't available right now. You can type your groceries in instead, and recipes still work.";
+  if (error instanceof Anthropic.BadRequestError) return "The AI couldn't read that one. Try another photo, or type your groceries in.";
+  if (error instanceof Anthropic.APIError) return "The AI had a problem. Try again in a minute, or type your groceries in.";
+  return "Something went wrong reading that. Try again, or type your groceries in.";
+}
+
 // http://localhost:3000 on a laptop, https://<your-app>.vercel.app when hosted
 function siteOrigin(req) {
   const host = req.headers["x-forwarded-host"] || req.headers.host || `localhost:${PORT}`;
@@ -423,7 +436,7 @@ async function handleSwaps(req, res) {
   } catch (error) {
     const message = explainError(error);
     writeLog({ type: "ai_error", step: "swaps", model: config.model, latencyMs: Date.now() - started, error: message });
-    sendJson(res, 502, { error: message });
+    sendJson(res, 502, { error: friendlyError(error), detail: message });
   }
 }
 
@@ -493,7 +506,7 @@ async function handleRecalibrate(req, res) {
   } catch (error) {
     const message = explainError(error);
     writeLog({ type: "ai_error", step: "recalibrate", model: config.model, latencyMs: Date.now() - started, error: message });
-    sendJson(res, 502, { error: message });
+    sendJson(res, 502, { error: friendlyError(error), detail: message });
   }
 }
 
@@ -516,7 +529,7 @@ async function handleReceiptText(req, res) {
   } catch (error) {
     const message = explainError(error);
     writeLog({ type: "ai_error", step: "pasted_receipt", model: config.photoModel || config.model, latencyMs: Date.now() - started, error: message });
-    sendJson(res, 502, { error: message });
+    sendJson(res, 502, { error: friendlyError(error), detail: message });
   }
 }
 
@@ -565,7 +578,7 @@ async function handleImageStep(req, res, { step, prefix, run, toResponse }) {
       output: detail(error.result ? { stopReason: error.result.stopReason, content: error.result.content } : null),
     });
     console.error(`AI error: ${message}`);
-    sendJson(res, 502, { error: message });
+    sendJson(res, 502, { error: friendlyError(error), detail: message });
   }
 }
 

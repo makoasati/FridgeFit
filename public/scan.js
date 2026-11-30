@@ -88,7 +88,7 @@ async function readPastedReceipt() {
   try {
     const res = await apiFetch("/api/receipt-text", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: s.text, today: localDate() }) });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { detail: data.detail });
     if (!data.lines.length) throw new Error(`We couldn't find any groceries in that text${data.problem ? `: ${data.problem}` : "."} Try pasting the full email.`);
     s.receipt = { store: data.store, date: data.date, lines: data.lines };
     addReceiptLines(s, data.lines, data.store ? `in your ${data.store} email` : "in the email you pasted", data.date);
@@ -97,8 +97,8 @@ async function readPastedReceipt() {
     s.stage = "review";
     go("scanReview");
   } catch (error) {
-    log("AI", `Pasted email failed: ${error.message}`);
-    Object.assign(s, { stage: "pick", error: error.message.startsWith("We couldn't") ? error.message : `The AI didn't answer: ${error.message}` });
+    log("AI", `Pasted email failed: ${error.detail || error.message}`);
+    Object.assign(s, { stage: "pick", error: error.message });
     render();
   }
 }
@@ -200,7 +200,7 @@ function photoScreen({ title, intro, notes, tips, findLabel, readingText, altLin
     <ul class="photo-tips">${tips.map((t) => `<li>${t}</li>`).join("")}</ul>
     ${s.dataUrl ? `<div class="photo-preview ${s.stage === "reading" ? "reading" : ""}"><img src="${s.dataUrl}" alt="Your photo">
       ${s.stage === "reading" ? `<div class="scan-overlay"><div class="spinner"></div>${readingText}</div>` : ""}</div>` : ""}
-    ${s.error ? `<div class="notice warn">${escapeHtml(s.error)}</div>` : ""}
+    ${s.error ? `<div class="notice warn">${escapeHtml(s.error)}<div class="row" style="margin-top:8px"><button class="btn ghost small" onclick="addVia('type')">${icon("pencil", "sm")}Type it in instead</button></div></div>` : ""}
     ${s.stage === "pick" && isDemoUser() ? sampleButton(s.source) : ""}
     ${s.stage === "pick" ? photoButtons(!isDemoUser()) : ""}
     ${s.stage === "preview" ? `<button class="btn primary block" onclick="readScan()">${findLabel}</button>${photoButtons(false)}` : ""}
@@ -247,7 +247,7 @@ async function readScan() {
     const grid = s.source === "photo" ? await gridCopy(s.dataUrl).catch(() => null) : null;
     const res = await apiFetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...s.image, ...(grid ? { grid } : {}), today: localDate() }) });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { detail: data.detail });
     if (s.source === "receipt") {
       if (data.problem && !data.lines.length) throw new Error(`We couldn't read this receipt: ${data.problem}`);
       s.receipt = { store: data.store, date: data.date, lines: data.lines };
@@ -265,8 +265,8 @@ async function readScan() {
     s.stage = "review";
     go("scanReview");
   } catch (error) {
-    log("AI", `${SOURCE_LABEL[s.source]} scan failed: ${error.message}`);
-    Object.assign(s, { stage: "preview", error: error.message.startsWith("We couldn't") ? error.message : `The AI didn't answer: ${error.message}` });
+    log("AI", `${SOURCE_LABEL[s.source]} scan failed: ${error.detail || error.message}`);
+    Object.assign(s, { stage: "preview", error: error.message });
     render();
   }
 }
@@ -342,7 +342,7 @@ async function scanGmail() {
   try {
     const res = await apiFetch("/api/gmail/scan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ today: localDate() }) });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { detail: data.detail });
     const useful = data.emails.filter((e) => e.lines && e.lines.length);
     log("AI", `Gmail: ${data.emails.length} matching email(s), ${useful.length} with grocery items`);
     if (!useful.length) {
@@ -1013,7 +1013,7 @@ async function sendGmailRequest() {
   try {
     const res = await apiFetch("/api/gmail/request", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ gmailAddress: address }) });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { detail: data.detail });
     log("Setup", `Requested Gmail beta access for ${address}`);
     state.gmailRequest = null;
     await refreshGmailStatus();
