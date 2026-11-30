@@ -775,3 +775,8 @@ label.btn { cursor: pointer; }
 .demo-card { display: flex; flex-direction: column; gap: 6px; text-align: left; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; margin: 4px 0 2px; }
 .demo-card span { font-size: 13.5px; color: var(--ink-2); line-height: 1.45; }
 .demo-card .btn { margin-top: 6px; }
+
+/* Sort options above the recipe cards */
+.sort-row { display: flex; align-items: center; gap: 8px; margin: -4px 0 2px; }
+.sort-row .filter-chips { margin-right: -20px; padding-right: 20px; }
+.sort-row .chip { font-size: 12.5px; padding: 5px 10px; }
