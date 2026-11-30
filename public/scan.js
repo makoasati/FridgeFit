@@ -369,27 +369,34 @@ function newQuestion(id, detail, guesses, extra = {}) {
 
 const findQuestion = (id) => state.scan && state.scan.questions.find((q) => q.id === id);
 
-/* Close-ups: a small square cut from the fridge photo around each item and each "?" (the AI gives
-   the center as x/y percentages). Shown next to the question and on the item in the Kitchen, so people
-   don't have to scroll back up to the photo. Saved with the item (a ~5 KB JPEG), the full photo is not. */
-const CLOSE_UP_PX = 160;
+/* Close-ups: a square cut from the fridge photo around each "?" (the AI gives the spot as x/y
+   percentages), with the same ? pin drawn on it, so people can see what's being asked about without
+   scrolling back up. The AI's spot is approximate, so the crop is wide enough to show the shelf around
+   it. Kept on the item once the person says what it is (a ~6 KB JPEG); the full photo is never saved. */
+const CLOSE_UP_PX = 220;
 const MAX_PHOTO_QUESTIONS = 3;
 function cropCloseUp(img, x, y) {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
   const w = img.naturalWidth, h = img.naturalHeight;
-  const side = Math.round(Math.min(w, h) * 0.2);
+  const side = Math.round(Math.min(w, h) * 0.38);
   const cx = Math.min(Math.max((x / 100) * w - side / 2, 0), w - side);
   const cy = Math.min(Math.max((y / 100) * h - side / 2, 0), h - side);
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = CLOSE_UP_PX;
-  canvas.getContext("2d").drawImage(img, cx, cy, side, side, 0, 0, CLOSE_UP_PX, CLOSE_UP_PX);
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(img, cx, cy, side, side, 0, 0, CLOSE_UP_PX, CLOSE_UP_PX);
+  // The ? pin, where it sits on the big photo
+  const px = (((x / 100) * w - cx) / side) * CLOSE_UP_PX, py = (((y / 100) * h - cy) / side) * CLOSE_UP_PX;
+  ctx.beginPath(); ctx.arc(px, py, 15, 0, Math.PI * 2);
+  ctx.fillStyle = "#A2681C"; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = "#fff"; ctx.stroke();
+  ctx.fillStyle = "#fff"; ctx.font = "bold 18px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("?", px, py + 1);
   return canvas.toDataURL("image/jpeg", 0.8);
 }
 function addCloseUps(s) {
   if (!s.dataUrl) return;
   const img = new Image();
   img.onload = () => {
-    for (const thing of [...s.items, ...s.questions]) {
+    for (const thing of s.questions) {
       try { thing.thumb = cropCloseUp(img, thing.x, thing.y) || undefined; } catch {}
     }
     if (state.scan === s) render();
@@ -663,7 +670,6 @@ function scanItemsToInventory(items, source) {
       highRisk: known ? known.highRisk : category === "Meat" || category === "Dairy" || FFFood.isHighRisk(it.name),
       status: "detected",
       source,
-      ...(isCloseUp(it.thumb) ? { thumb: it.thumb } : {}),
     };
   });
 }

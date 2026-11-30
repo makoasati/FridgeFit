@@ -64,7 +64,6 @@ const itemProperties = {
   confidence: { type: "string", enum: ["high", "medium", "low"] },
 };
 const photoDays = { daysLeftMin: { type: "integer" }, daysLeftMax: { type: "integer" } };
-const photoSpot = { x: { type: "number" }, y: { type: "number" } };   // where the item is in the photo, for the close-up
 const receiptDays = { fridgeLifeMin: { type: "integer" }, fridgeLifeMax: { type: "integer" } };
 
 /* ------------------------- 1. tonight's recipes ------------------------- */
@@ -150,7 +149,6 @@ List the perishable food you can see: produce (including fruit and vegetables ke
 For each item you can identify:
 ${ITEM_RULES}
 - daysLeftMin and daysLeftMax: a rough range for how many more days it will keep from today, judging by how it looks and how long that food usually lasts. Whole numbers, for example 2 and 4. Use 0 for both if it already looks past its best. Keep ranges honest: this is a guess from a photo.
-- x and y: the center of the item in the photo, as a percentage of the image width and height (0 is the left or top edge, 100 is the right or bottom edge). The app shows a close-up of that spot next to the item.
 
 Some things will look like food but you won't be able to tell what they are, for example an unlabeled container or a bin of pale round items. Put each of those in unclear, with:
 - description: where it is and what it looks like, in a few words, for example "clear bin of pale round items, top shelf".
@@ -172,7 +170,7 @@ const photoTool = {
     properties: {
       items: {
         type: "array",
-        items: { type: "object", properties: { ...itemProperties, ...photoDays, ...photoSpot }, required: [...Object.keys(itemProperties), ...Object.keys(photoDays), ...Object.keys(photoSpot)], additionalProperties: false },
+        items: { type: "object", properties: { ...itemProperties, ...photoDays }, required: [...Object.keys(itemProperties), ...Object.keys(photoDays)], additionalProperties: false },
       },
       unclear: {
         type: "array",
