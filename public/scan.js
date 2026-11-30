@@ -845,7 +845,7 @@ function mergeInventory(found) {
       if (existing.status === "detected" && existing.source !== item.source) existing.confidence = `Found in more than one place`;
       already++;
     } else {
-      state.inventory.push(item);
+      state.inventory.push(Object.assign(item, { addedOn: item.addedOn || localDate() }));
       added++;
     }
   }
@@ -858,6 +858,8 @@ function commitScan() {
   const answered = s.questions.filter((q) => q.status === "answered")
     .map((q) => Object.assign(makeUserItem(q.answer, (q.guess && q.guess.amount) || "some", q.when, "You told us what this is"), isCloseUp(q.thumb) ? { thumb: q.thumb } : {}));
   const pantry = pantryToInventory(s.pantry, s.source);
+  // A new fridge photo also refreshes the list: anything we had from before but didn't see this time
+  const notSeen = s.source === "photo" ? notInPhoto([...found, ...answered]) : [];
   const { added, already } = mergeInventory([...found, ...answered, ...pantry]);
   const unanswered = s.questions.filter((q) => q.status === "open").length;
   log("Inventory", `Saved ${SOURCE_LABEL[s.source]} scan: ${added} added, ${already} already on the list, ${answered.length} from your answers${unanswered ? `, ${unanswered} question(s) left unanswered` : ""}`);
@@ -868,6 +870,54 @@ function commitScan() {
   const what = { receipt: `receipt${scans === 1 ? "" : "s"}`, photo: `photo${scans === 1 ? "" : "s"}`, email: `Gmail scan${scans === 1 ? "" : "s"}`, paste: `pasted email${scans === 1 ? "" : "s"}`, forward: `forwarded email check${scans === 1 ? "" : "s"}`, outlook: `Outlook scan${scans === 1 ? "" : "s"}` }[s.source];
   state.sourcesDone[s.source] = { items, scans, note: `${items} item${items === 1 ? "" : "s"} from ${scans} ${what}. Tap to add more.` };
   state.scan = newScan(null);
+  if (notSeen.length) {
+    state.refreshCheck = { ids: notSeen.map((i) => i.id), keep: {} };
+    log("Inventory", `Fridge photo refresh: ${notSeen.length} item(s) from before weren't in the photo: ${notSeen.map((i) => i.name).join(", ")}`);
+    return go("refreshCheck");
+  }
+  go("addGroceries");
+}
+
+/* "Snap to refresh": food already on the list (added before today) that the new fridge photo didn't show.
+   Items added today are skipped, so a receipt and a photo on the same day don't cancel each other out. */
+function notInPhoto(seenItems) {
+  const today = localDate();
+  const seen = seenItems.flatMap((i) => [i.canonical, i.name].filter(Boolean));
+  return state.inventory.filter((i) => inventoryItem(i.id) && !i.pantryItem && !i.frozen && i.addedOn !== today
+    && !seen.some((n) => FFFood.sameFood(n, i.canonical || i.name) || FFFood.sameFood(n, i.name)));
+}
+
+screens.refreshCheck = () => {
+  const r = state.refreshCheck;
+  if (!r) return screens.addGroceries();
+  const items = r.ids.map((id) => state.inventory.find((i) => i.id === id)).filter(Boolean);
+  return `
+    <h2>Anything gone?</h2>
+    <p class="muted">These were on your list but we didn't see them in your photo. We'll remove them unless you tap <b>Still have it</b> (for example, if it's in a drawer or the door).</p>
+    ${items.map((i) => `
+      <div class="item-row gone-row">
+        <span class="item-emoji">${i.emoji || ""}</span>
+        <div class="item-main"><div class="item-name">${escapeHtml(i.name)}</div><div class="small-text muted">${escapeHtml(i.freshness || "")}</div></div>
+        <div class="chips">
+          ${chip("Gone", !r.keep[i.id], `state.refreshCheck.keep['${i.id}'] = false; render()`)}
+          ${chip("Still have it", !!r.keep[i.id], `state.refreshCheck.keep['${i.id}'] = true; render()`)}
+        </div>
+      </div>`).join("")}
+    <button class="btn primary block" onclick="saveRefreshCheck()">Update my kitchen</button>
+    <button class="link" onclick="state.refreshCheck.ids.forEach((id) => { state.refreshCheck.keep[id] = true; }); render()">I still have all of these</button>`;
+};
+function saveRefreshCheck() {
+  const r = state.refreshCheck;
+  const gone = [], kept = [];
+  for (const id of r.ids) {
+    const item = state.inventory.find((i) => i.id === id);
+    if (!item) continue;
+    if (r.keep[id]) { Object.assign(item, { status: "confirmed", keptOn: localDate() }); kept.push(item.name); }
+    else { Object.assign(item, { status: "missing", goneReason: "not in photo" }); gone.push(item.name); }
+  }
+  log("Inventory", `Fridge photo refresh saved: removed ${gone.length ? gone.join(", ") : "nothing"}${kept.length ? `; kept ${kept.join(", ")}` : ""}`);
+  if (state.scanSummary) state.scanSummary.removed = gone.length;
+  state.refreshCheck = null;
   go("addGroceries");
 }
 
@@ -878,7 +928,7 @@ function photoSummary() {
     const parts = [`Your ${SOURCE_LABEL[s.source]} had ${s.found} perishable${s.found === 1 ? "" : "s"}`];
   if (s.pantry) parts.push(`${s.pantry} pantry item${s.pantry === 1 ? "" : "s"} (no expiry)`);
   if (s.answered) parts.push(`plus ${s.answered} you told us about`);
-  const tail = [s.added && `${s.added} added to your list`, s.already && `${s.already} already on your list`].filter(Boolean).join(", ");
+  const tail = [s.added && `${s.added} added to your list`, s.already && `${s.already} already on your list`, s.removed && `${s.removed} removed (not in your photo)`].filter(Boolean).join(", ");
   const left = s.unanswered ? ` ${s.unanswered} question${s.unanswered === 1 ? " was" : "s were"} skipped. You can add ${s.unanswered === 1 ? "it" : "them"} by hand when you review your list.` : "";
   return `<div class="notice">${parts.join(", ")}${tail ? `: ${tail}` : ""}.${left}</div>`;
 }
