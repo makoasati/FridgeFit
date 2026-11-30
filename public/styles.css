@@ -767,12 +767,10 @@ label.btn { cursor: pointer; }
 .sort-row .filter-chips { margin-right: -20px; padding-right: 20px; }
 .sort-row .chip { font-size: 12.5px; padding: 5px 10px; }
 
-/* ---------- "+ Add" in the tab bar, and its sheet ---------- */
-.tab { min-width: 54px; }
-.tab.add { color: var(--accent); font-weight: 600; }
-.tab.add .add-circle { width: 34px; height: 34px; margin-top: -10px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; box-shadow: 0 4px 12px rgba(31, 74, 58, 0.25); }
-.tab.add .add-circle svg.ic { width: 20px; height: 20px; }
-.tab.add:hover .add-circle { background: var(--accent-dark); }
+/* ---------- "Add groceries" on Today and Kitchen, and its sheet ---------- */
+.greeting.with-action { flex-direction: row; align-items: flex-end; justify-content: space-between; gap: 12px; }
+.greeting.with-action > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.add-groceries-btn { flex-shrink: 0; color: var(--accent); border-color: var(--green-mid); margin-bottom: 4px; }
 .add-sheet { display: none; position: absolute; inset: 0; z-index: 20; }
 .add-sheet.show { display: block; }
 .add-backdrop { position: absolute; inset: 0; background: rgba(23, 25, 27, 0.35); }

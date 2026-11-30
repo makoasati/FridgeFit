@@ -816,11 +816,11 @@ screens.perishables = () => {
     ${setupProgress(5)}
     <h2>${state.setupDone ? "Kitchen" : "Your perishables"}</h2>
     <p class="muted">Freshness is an estimate. Confirm, correct, or remove anything that's off.</p>
+    ${state.setupDone ? `<button class="btn primary block" onclick="openAddSheet()">${icon("plus")}Add groceries</button>` : ""}
     ${state.setupDone ? "" : expectationCard("estimate")}
     ${body || `<p class="muted center">No perishables left. Add groceries to get suggestions.</p>`}
     ${usedUp.length ? `<p class="small-text muted">Used in your cooking: ${escapeHtml(usedUp.join(", "))}</p>` : ""}
     ${addItemForm()}
-    ${BACKEND.mode === "real" ? `<button class="btn ghost block" onclick="go('addGroceries')">${icon("receipt")}Add from a receipt, photo or email</button>` : ""}
     <div class="note-card">${icon("jar")}<span>${SIM.pantryNote}</span></div>
     <button class="btn primary block" onclick="savePerishables()">${state.setupDone ? "Save and update my recipes" : "Save and see my recipes"}</button>`;
 };
@@ -850,10 +850,10 @@ function addItemForm() {
     </div>`;
 }
 
-/* ---- Adding groceries from anywhere: the "+ Add" tab opens this sheet ---- */
+/* ---- Adding groceries: the "Add groceries" buttons on Today and Kitchen open this sheet ---- */
 function openAddSheet() {
   state.addSheet = true;
-  log("Setup", `Opened "+ Add" from the ${state.screen === "perishables" ? "Kitchen" : state.screen} screen`);
+  log("Setup", `Opened "Add groceries" from ${state.screen === "perishables" ? "Kitchen" : state.screen === "home" ? "Today" : state.screen}`);
   renderAddSheet();
 }
 function closeAddSheet() {
@@ -863,7 +863,7 @@ function closeAddSheet() {
 // Each choice closes the sheet, then runs the same flow as the Add groceries page
 function addVia(how) {
   state.addSheet = false;
-  log("Setup", `"+ Add" → ${{ photo: "Snap fridge or pantry", receipt: "Receipt or screenshot", paste: "Paste receipt text", type: "Type it in", more: "More ways" }[how]}`);
+  log("Setup", `Add groceries → ${{ photo: "Snap fridge or pantry", receipt: "Receipt or screenshot", paste: "Paste receipt text", type: "Type it in", more: "More ways" }[how]}`);
   if (how === "photo") return snapFridge(), renderAddSheet();
   if (how === "receipt") return snapReceipt();
   if (how === "paste") return pasteReceipt();
@@ -1017,9 +1017,12 @@ screens.home = () => {
           : `<p class="muted center">No recipes match that yet. Try another search or chip.</p>`;
   const pending = BACKEND.available && state.pendingFollowUp;
   return `
-    <div class="greeting">
-      <span class="eyebrow">${todayName()} · ${minutesTonight()} min to cook</span>
-      <h1>${mealMoment().heading}</h1>
+    <div class="greeting with-action">
+      <div>
+        <span class="eyebrow">${todayName()} · ${minutesTonight()} min to cook</span>
+        <h1>${mealMoment().heading}</h1>
+      </div>
+      <button class="btn ghost small add-groceries-btn" onclick="openAddSheet()">${icon("plus", "sm")}Add groceries</button>
     </div>
     ${pending ? `
       <button class="followup-card" onclick="openFollowUp(state.pendingFollowUp)">
@@ -2880,9 +2883,7 @@ function renderAppBar() {
       : accountButton()}`;
   const bar = document.getElementById("tabbar");
   bar.classList.toggle("show", withTabs);
-  bar.innerHTML = withTabs ? tabs.map((t) => (t.screen === "add"
-      ? `<button class="tab add" onclick="${t.onclick}" aria-label="Add groceries"><span class="add-circle">${icon("plus")}</span>${t.label}</button>`
-      : `<button class="tab ${t.screen === active ? "on" : ""}" onclick="${t.screen === active && !onTab ? `go('${t.screen}')` : t.onclick}" ${t.screen === active ? 'aria-current="page"' : ""}>${icon(t.icon)}${t.label}</button>`)).join("") : "";
+  bar.innerHTML = withTabs ? tabs.map((t) => (`<button class="tab ${t.screen === active ? "on" : ""}" onclick="${t.screen === active && !onTab ? `go('${t.screen}')` : t.onclick}" ${t.screen === active ? 'aria-current="page"' : ""}>${icon(t.icon)}${t.label}</button>`)).join("") : "";
 }
 
 /* Bottom tabs, once setup is done. Account only for signed-in (non-local) users. */
@@ -2891,7 +2892,6 @@ function tabList() {
   const tabs = [
     { screen: "home", label: "Today", icon: "home", onclick: "state.screen === 'home' ? backToTonight() : go('home')" },
     { screen: "perishables", label: "Kitchen", icon: "fridge", onclick: "go('perishables')" },
-    { screen: "add", label: "Add", icon: "plus", onclick: "openAddSheet()" },
     { screen: "shopping", label: (typeof shoppingOpen === "function" && shoppingOpen().length) ? `List (${shoppingOpen().length})` : "List", icon: "clipboard", onclick: "go('shopping')" },
     { screen: "saved", label: "Cookbook", icon: "book", onclick: "go('saved')" },
   ];
