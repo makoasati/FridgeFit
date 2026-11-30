@@ -766,3 +766,27 @@ label.btn { cursor: pointer; }
 .sort-row { display: flex; align-items: center; gap: 8px; margin: -4px 0 2px; }
 .sort-row .filter-chips { margin-right: -20px; padding-right: 20px; }
 .sort-row .chip { font-size: 12.5px; padding: 5px 10px; }
+
+/* ---------- "+ Add" in the tab bar, and its sheet ---------- */
+.tab { min-width: 54px; }
+.tab.add { color: var(--accent); font-weight: 600; }
+.tab.add .add-circle { width: 34px; height: 34px; margin-top: -10px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; box-shadow: 0 4px 12px rgba(31, 74, 58, 0.25); }
+.tab.add .add-circle svg.ic { width: 20px; height: 20px; }
+.tab.add:hover .add-circle { background: var(--accent-dark); }
+.add-sheet { display: none; position: absolute; inset: 0; z-index: 20; }
+.add-sheet.show { display: block; }
+.add-backdrop { position: absolute; inset: 0; background: rgba(23, 25, 27, 0.35); }
+.add-panel { position: absolute; left: 0; right: 0; bottom: 0; background: var(--bg); border-radius: 18px 18px 0 0; padding: 16px 16px max(20px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 8px; animation: sheet-up 0.18s ease-out; }
+@keyframes sheet-up { from { transform: translateY(30px); opacity: 0; } to { transform: none; opacity: 1; } }
+.add-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+.add-option { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px; font: inherit; color: var(--ink); }
+.add-option:hover { border-color: var(--line-2); }
+.add-option > span:nth-child(2) { flex: 1; }
+.add-option small { display: block; color: var(--ink-2); font-size: 12.5px; margin-top: 2px; }
+.add-option .chev { color: var(--ink-3); }
+.add-panel .link { align-self: center; margin-top: 2px; }
+
+/* Today: "your kitchen looks low" nudge */
+.nudge-card { background: var(--accent-soft); border: 1px solid var(--green-mid); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.nudge-card small { display: block; color: var(--ink-2); font-size: 12.5px; margin-top: 2px; }
+.nudge-card .row { align-items: center; gap: 8px; flex-wrap: wrap; }
