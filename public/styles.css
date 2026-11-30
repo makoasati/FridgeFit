@@ -788,3 +788,9 @@ label.btn { cursor: pointer; }
 .nudge-card { background: var(--accent-soft); border: 1px solid var(--green-mid); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
 .nudge-card small { display: block; color: var(--ink-2); font-size: 12.5px; margin-top: 2px; }
 .nudge-card .row { align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* "Still have these?" (probably gone) and "Anything gone?" after a fridge photo */
+.gone-check .gone-row { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line); }
+.gone-name { font-weight: 600; }
+.item-row.gone-row { flex-wrap: wrap; }
+.item-row.gone-row .chips { width: 100%; }

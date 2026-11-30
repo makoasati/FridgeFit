@@ -427,11 +427,65 @@ function ratingLine(r) {
   return `Predicted for you <b>${r.predictedRating.toFixed(1)} / 5</b>`;
 }
 
-/* The inventory item for an id, if it's still usable (not spoiled or missing) */
+/* The inventory item for an id, if it's still usable (not spoiled or missing, and not probably gone) */
 function inventoryItem(invId) {
   if (!invId) return null;
   const item = state.inventory.find((i) => i.id === invId);
-  return item && !["spoiled", "missing", "used"].includes(item.status) ? item : null;
+  return item && !["spoiled", "missing", "used"].includes(item.status) && !probablyGone(item) ? item : null;
+}
+
+/* ---- Keeping the kitchen honest ----
+   People snack, cook without the app and throw things out, so the list drifts. Once an item is 2+ days past
+   its usual fridge life we assume it's probably eaten or gone: it stops counting for recipes and shows up in
+   a one-tap "Still have these?" check. "Still have it" keeps it for 3 more days before asking again. */
+const GONE_AFTER_DAYS = 2;
+const KEEP_FOR_DAYS = 3;
+function daysOverdue(item) {
+  if (item.dateEdited && typeof parseDay === "function" && parseDay(item.useBy)) return -daysUntil(item.useBy);
+  if (!item.purchasedOn || !Number.isFinite(item.maxDays) || typeof daysSince !== "function") return null;
+  return daysSince(item.purchasedOn) - item.maxDays;
+}
+function probablyGone(item) {
+  if (!item || item.pantryItem || item.frozen || ["spoiled", "missing", "used"].includes(item.status)) return false;
+  if (item.keptOn && typeof daysSince === "function" && daysSince(item.keptOn) < KEEP_FOR_DAYS) return false;
+  const over = daysOverdue(item);
+  return over != null && over >= GONE_AFTER_DAYS;
+}
+const goneItems = () => state.inventory.filter(probablyGone);
+
+function goneCheckCard() {
+  const items = goneItems();
+  if (!items.length) return "";
+  return `
+    <div class="question-card gone-check">
+      <div class="q-title">${icon("clock", "sm")} Still have these?</div>
+      <p class="small-text muted">They're past their usual fridge life, so we've stopped using them in recipes. A quick tap keeps your picks accurate.</p>
+      ${items.map((i) => `
+        <div class="gone-row">
+          <span class="gone-name">${i.emoji || ""} ${escapeHtml(i.name)}</span>
+          <div class="chips">
+            ${chip("Still have it", false, `answerGone('${i.id}', 'keep')`)}
+            ${chip("Used it", false, `answerGone('${i.id}', 'used')`)}
+            ${chip("Went bad", false, `answerGone('${i.id}', 'bad')`)}
+          </div>
+        </div>`).join("")}
+      ${items.length > 1 ? `<button class="link" onclick="allGone()">They're all gone</button>` : ""}
+    </div>`;
+}
+function answerGone(id, answer) {
+  const item = state.inventory.find((i) => i.id === id);
+  if (!item) return;
+  if (answer === "keep") Object.assign(item, { keptOn: localDate(), status: "confirmed" });
+  else if (answer === "bad") item.status = "spoiled";            // feeds the shelf-life learning
+  else Object.assign(item, { status: "missing", goneReason: "eaten" });
+  log("Inventory", `Still have these? ${item.name}: ${answer === "keep" ? "Still have it (kept 3 more days)" : answer === "bad" ? "Went bad (recorded as spoilage)" : "Used it (removed)"}`);
+  render();
+}
+function allGone() {
+  const items = goneItems();
+  items.forEach((i) => Object.assign(i, { status: "missing", goneReason: "gone" }));
+  log("Inventory", `Still have these? All gone: ${items.map((i) => i.name).join(", ")}`);
+  render();
 }
 
 /* Ingredients for a recipe after the user's swaps / missing marks */
@@ -817,6 +871,7 @@ screens.perishables = () => {
     <h2>${state.setupDone ? "Kitchen" : "Your perishables"}</h2>
     <p class="muted">Freshness is an estimate. Confirm, correct, or remove anything that's off.</p>
     ${state.setupDone ? `<button class="btn primary block" onclick="openAddSheet()">${icon("plus")}Add groceries</button>` : ""}
+    ${goneCheckCard()}
     ${state.setupDone ? "" : expectationCard("estimate")}
     ${body || `<p class="muted center">No perishables left. Add groceries to get suggestions.</p>`}
     ${usedUp.length ? `<p class="small-text muted">Used in your cooking: ${escapeHtml(usedUp.join(", "))}</p>` : ""}
@@ -901,6 +956,15 @@ const LOW_KITCHEN = 3;
 const STALE_DAYS = 5;
 function kitchenNudge() {
   if (!state.setupDone || state.home.mode !== "tonight" || state.nudgeDismissed) return "";
+  const gone = goneItems().length;
+  if (gone) return `
+    <div class="nudge-card">
+      <div><b>${gone} item${gone === 1 ? "" : "s"} may be used up or gone</b><small>They're past their usual fridge life. A quick check keeps tonight's picks accurate.</small></div>
+      <div class="row">
+        <button class="btn primary small" onclick="logNudge('gone'); go('perishables')">Check now</button>
+        <button class="link" onclick="logNudge('dismiss'); state.nudgeDismissed = true; render()">Not now</button>
+      </div>
+    </div>`;
   const fresh = state.inventory.filter((i) => inventoryItem(i.id) && !i.pantryItem);
   if (!fresh.length) return "";        // an empty kitchen has its own message in the recipe list
   const newest = Math.min(...fresh.map((i) => (i.purchasedOn && typeof daysSince === "function" ? daysSince(i.purchasedOn) : 0)));
@@ -919,7 +983,7 @@ function kitchenNudge() {
     </div>`;
 }
 function logNudge(choice) {
-  log("Setup", `Kitchen nudge on Today: ${choice === "dismiss" ? "Not now" : choice === "photo" ? "Snap fridge" : "Receipt"}`);
+  log("Setup", `Kitchen nudge on Today: ${choice === "dismiss" ? "Not now" : choice === "photo" ? "Snap fridge" : choice === "gone" ? "Check now (probably gone items)" : "Receipt"}`);
 }
 
 function pickAddWhen(k) {
