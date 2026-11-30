@@ -1071,7 +1071,7 @@ function foodPoints(entry, max = 4) {
   const chip = (it) => {
     const level = it.pantryItem ? "pantry" : it.pastLife ? "urgent" : it.urgency || "week";
     const when = itemTimeline(it);
-    return `<li class="fp ${level}" title="${escapeHtml(it.freshness || "")}"><span class="fp-dot"></span>${escapeHtml(it.name)}${when ? `<span class="fp-when">${escapeHtml(when)}</span>` : ""}</li>`;
+    return `<li class="fp ${level}" title="${escapeHtml(it.freshness || "")}"><span class="fp-dot"></span><span>${escapeHtml(it.name)}${when ? `<span class="fp-when">, ${escapeHtml(when)}</span>` : ""}</span></li>`;
   };
   const shown = items.slice(0, max).map(chip);
   if (items.length > max) shown.push(`<li class="fp more">+${items.length - max} more</li>`);
