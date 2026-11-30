@@ -7,5 +7,6 @@
   "fallbacks": "default",
   "aiDailyLimit": 40,
   "demoDailyLimit": 30,
-  "demoAiDailyLimit": 15
+  "demoAiDailyLimit": 15,
+  "photoEffort": "medium"
 }

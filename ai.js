@@ -148,6 +148,8 @@ Assume the person took this photo at home, and that everything in it is theirs. 
 
 List the perishable food you can see: produce (including fruit and vegetables kept outside the fridge, like potatoes, onions or bananas), meat, fish, dairy, eggs, tofu, fresh bread and leftovers. Skip drinks, condiments, sauces, jams and shelf-stable food such as canned goods, dry pasta, rice, cereal, snacks and coffee. Only list what you can actually see. Don't guess at what might be behind other things or inside closed drawers.
 
+Look closely before naming anything. Read package labels and brand names when you can. Tell similar foods apart by shape, size and color: yellow bell pepper or lemon, raspberries or strawberries, limes or green tomatoes, raw meat or cooked, a seed or powder pouch or fresh produce. When you can't tell between two foods, name the more likely one with low confidence instead of a confident wrong answer. List each thing once: never as both an item and an unclear thing.
+
 For each item you can identify:
 ${ITEM_RULES}
 - daysLeftMin and daysLeftMax: a rough range for how many more days it will keep from today, judging by how it looks and how long that food usually lasts. Whole numbers, for example 2 and 4. Use 0 for both if it already looks past its best. Keep ranges honest: this is a guess from a photo.
