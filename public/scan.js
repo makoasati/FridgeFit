@@ -154,7 +154,7 @@ function photoButtons(primary) {
 /* Demo visitors (no sign-in) can use our sample receipt or fridge photo instead of their own.
    The real AI still reads it. The sample receipt counts as bought yesterday, so nothing shows as expired. */
 const isDemoUser = () => !!(BACKEND.user && BACKEND.user.demo);
-const SAMPLE = { receipt: { file: "/samples/receipt.png", label: "Use our sample receipt" }, photo: { file: "/samples/fridge.png", label: "Use our sample fridge photo" } };
+const SAMPLE = { receipt: { file: "/samples/receipt.png", label: "Use our sample receipt" }, photo: { file: "/samples/fridge.jpg", label: "Use our sample fridge photo" } };
 function sampleButton(source) {
   const sample = SAMPLE[source];
   return sample ? `<div class="notice">Demo: no receipt or fridge handy? Use ours. The AI reads it for real.</div>
@@ -163,7 +163,7 @@ function sampleButton(source) {
 async function useSample(source) {
   try {
     const blob = await (await fetch(SAMPLE[source].file)).blob();
-    const file = new File([blob], SAMPLE[source].file.split("/").pop(), { type: blob.type || "image/png" });
+    const file = new File([blob], SAMPLE[source].file.split("/").pop(), { type: blob.type || "image/jpeg" });
     state.scan.sample = true;
     await pickScanPhoto({ files: [file] });
     log("Setup", `Demo: loaded the sample ${SOURCE_LABEL[source]}`);
