@@ -939,7 +939,7 @@ screens.home = () => {
     : h.error
       ? `<div class="notice warn">${escapeHtml(h.error)}</div><button class="btn ghost block" onclick="state.tonight = null; state.home.error = null; showTonight('Retried'); render()">Try again</button>`
       : h.list.length
-        ? h.list.map(recipeCard).join("")
+        ? sortedForShow(h.list).map(recipeCard).join("")
         : h.mode === "tonight" && !state.inventory.some((i) => inventoryItem(i.id))
           ? `<div class="notice">Your grocery list is empty, so there's nothing to cook around yet. <button class="link" onclick="go('addGroceries')">Add groceries</button></div>`
           : `<p class="muted center">No recipes match that yet. Try another search or chip.</p>`;
@@ -963,9 +963,10 @@ screens.home = () => {
     ${useSoonStrip()}
     <div class="chips filter-chips">${chips}</div>
     <div class="list-head">
-      <div><h3>${escapeHtml(h.title)}</h3>${h.subtitle ? `<p class="muted small-text">${escapeHtml(h.subtitle)}</p>` : ""}</div>
+      <div><h3>${escapeHtml(h.title)}</h3>${(() => { const sub = h.sort && h.sort !== "best" ? SORTS[h.sort].desc : h.subtitle; return sub ? `<p class="muted small-text">${escapeHtml(sub)}</p>` : ""; })()}</div>
       ${h.mode !== "tonight" ? `<button class="link" onclick="backToTonight()">Back to tonight</button>` : ""}
     </div>
+    ${h.list.length > 1 && !h.loading ? `<div class="sort-row"><span class="small-text muted">Sort</span><div class="chips filter-chips">${Object.entries(SORTS).map(([k, s]) => chip(s.label, (h.sort || "best") === k, `setSort('${k}')`, "filter")).join("")}</div></div>` : ""}
     ${cards}`;
 };
 
@@ -1108,10 +1109,36 @@ function spoilageLevel(recipeId) {
 function goingOffCount(recipeId) {
   return kitchenItemsFor(recipeId).filter((it) => !it.pantryItem && (it.pastLife || it.urgency === "urgent" || it.urgency === "soon")).length;
 }
+// Default order ("Best for tonight"): rescue food going off first, then recipes you can make without a big
+// shop (nothing to buy > 1-2 > 3 or more), then the predicted rating, then fewest to buy.
+const buyBucket = (id) => Math.min(2, Math.ceil(toBuyCount(id) / 2));     // 0 | 1-2 | 3+
+const rating = (id) => (recipeById(id) || {}).predictedRating ?? 3;
 function sortBySpoilageThenMatch(list) {
   return [...list].sort((a, b) => spoilageLevel(b.recipeId) - spoilageLevel(a.recipeId)
-    || matchPercent(b.recipeId) - matchPercent(a.recipeId)
+    || buyBucket(a.recipeId) - buyBucket(b.recipeId)
+    || rating(b.recipeId) - rating(a.recipeId)
+    || toBuyCount(a.recipeId) - toBuyCount(b.recipeId)
     || goingOffCount(b.recipeId) - goingOffCount(a.recipeId));
+}
+
+/* Other ways to order the same recipes (ties fall back to the default order) */
+const DIFFICULTY = { Easy: 1, Medium: 2, Hard: 3 };
+const SORTS = {
+  best: { label: "Best for tonight", desc: "Recipes that use up ingredients before they spoil, then the ones that need the least shopping", by: () => 0 },
+  rating: { label: "Highest rated", desc: "Recipes we think you'll like most, based on your tastes and ratings", by: (a, b) => rating(b) - rating(a) },
+  toBuy: { label: "Fewest to buy", desc: "Recipes you can make with what you already have", by: (a, b) => toBuyCount(a) - toBuyCount(b) },
+  quick: { label: "Quickest", desc: "Shortest cooking time first", by: (a, b) => (recipeById(a).minutes || 999) - (recipeById(b).minutes || 999) },
+  easy: { label: "Easiest", desc: "Simplest recipes first", by: (a, b) => (DIFFICULTY[recipeById(a).difficulty] || 2) - (DIFFICULTY[recipeById(b).difficulty] || 2) },
+};
+function sortedForShow(list) {
+  const sort = SORTS[state.home.sort] || SORTS.best;
+  const base = sortBySpoilageThenMatch(list);
+  return base.map((e, i) => [e, i]).sort(([a, i], [b, j]) => sort.by(a.recipeId, b.recipeId) || i - j).map(([e]) => e);
+}
+function setSort(key) {
+  state.home.sort = key;
+  log("Recipe", `Sorted recipes by ${SORTS[key].label}`);
+  render();
 }
 
 function recipeCard(entry) {
@@ -1785,7 +1812,7 @@ async function replaceUnavailable() {
 function tonightLabel() {
   if (!BACKEND.available) return "Demo recipes";
   // Says how the list is ordered (see sortBySpoilageThenMatch), whether the AI or the code picked them
-  return "Going-off food first, then your best match";
+  return SORTS.best.desc;
 }
 
 /* ---- Recipes from the server's catalog. Every request sends the same picture of the person. ---- */
