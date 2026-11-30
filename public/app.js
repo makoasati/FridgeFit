@@ -963,7 +963,7 @@ screens.home = () => {
     ${useSoonStrip()}
     <div class="chips filter-chips">${chips}</div>
     <div class="list-head">
-      <div><h3>${escapeHtml(h.title)}</h3>${h.subtitle ? `<p class="muted small-text">${escapeHtml(h.subtitle)}</p>` : ""}</div>
+      <div><h3>${escapeHtml(h.title)}</h3>${(() => { const sub = h.sort && h.sort !== "best" ? SORTS[h.sort].desc : h.subtitle; return sub ? `<p class="muted small-text">${escapeHtml(sub)}</p>` : ""; })()}</div>
       ${h.mode !== "tonight" ? `<button class="link" onclick="backToTonight()">Back to tonight</button>` : ""}
     </div>
     ${h.list.length > 1 && !h.loading ? `<div class="sort-row"><span class="small-text muted">Sort</span><div class="chips filter-chips">${Object.entries(SORTS).map(([k, s]) => chip(s.label, (h.sort || "best") === k, `setSort('${k}')`, "filter")).join("")}</div></div>` : ""}
@@ -1124,11 +1124,11 @@ function sortBySpoilageThenMatch(list) {
 /* Other ways to order the same recipes (ties fall back to the default order) */
 const DIFFICULTY = { Easy: 1, Medium: 2, Hard: 3 };
 const SORTS = {
-  best: { label: "Best for tonight", by: () => 0 },
-  rating: { label: "Highest rated", by: (a, b) => rating(b) - rating(a) },
-  toBuy: { label: "Fewest to buy", by: (a, b) => toBuyCount(a) - toBuyCount(b) },
-  quick: { label: "Quickest", by: (a, b) => (recipeById(a).minutes || 999) - (recipeById(b).minutes || 999) },
-  easy: { label: "Easiest", by: (a, b) => (DIFFICULTY[recipeById(a).difficulty] || 2) - (DIFFICULTY[recipeById(b).difficulty] || 2) },
+  best: { label: "Best for tonight", desc: "Recipes that use up ingredients before they spoil, then the ones that need the least shopping", by: () => 0 },
+  rating: { label: "Highest rated", desc: "Recipes we think you'll like most, based on your tastes and ratings", by: (a, b) => rating(b) - rating(a) },
+  toBuy: { label: "Fewest to buy", desc: "Recipes you can make with what you already have", by: (a, b) => toBuyCount(a) - toBuyCount(b) },
+  quick: { label: "Quickest", desc: "Shortest cooking time first", by: (a, b) => (recipeById(a).minutes || 999) - (recipeById(b).minutes || 999) },
+  easy: { label: "Easiest", desc: "Simplest recipes first", by: (a, b) => (DIFFICULTY[recipeById(a).difficulty] || 2) - (DIFFICULTY[recipeById(b).difficulty] || 2) },
 };
 function sortedForShow(list) {
   const sort = SORTS[state.home.sort] || SORTS.best;
@@ -1812,7 +1812,7 @@ async function replaceUnavailable() {
 function tonightLabel() {
   if (!BACKEND.available) return "Demo recipes";
   // Says how the list is ordered (see sortBySpoilageThenMatch), whether the AI or the code picked them
-  return "Going-off food first, then what you can make with the least shopping";
+  return SORTS.best.desc;
 }
 
 /* ---- Recipes from the server's catalog. Every request sends the same picture of the person. ---- */
