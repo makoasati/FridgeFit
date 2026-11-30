@@ -664,9 +664,20 @@ screens.quizPrefs = () => {
 };
 
 /* ---- Step 1c: Yes / No on 8 example recipes ---- */
+/* Only examples the person can eat: an egg allergy hides Shakshuka, gluten-free hides the pasta and wraps.
+   Dislikes don't hide anything (they're a preference, and most dishes work without the disliked food). */
+function tasteExamples() {
+  const p = state.prefs;
+  const allergies = (p.allergies || []).filter((a) => !/^No allergies$/i.test(a));
+  return SIM.exampleRecipes.filter((r) => {
+    const ings = (r.ingredients || []).map((name) => ({ name }));
+    if (allergies.some((a) => FFFood.allergyHits(a, ings))) return false;
+    return !(p.diets || []).some((d) => FFFood.dietBlocks(d, { name: r.name, ingredients: ings }));
+  });
+}
 screens.quizTaste = () => {
-  const answered = Object.keys(state.tasteAnswers).length;
-  const tiles = SIM.exampleRecipes.map((r) => {
+  const examples = tasteExamples();
+  const tiles = examples.map((r) => {
     const a = state.tasteAnswers[r.id];
     return `
       <div class="taste-tile ${a ? "answered-" + a : ""}">
@@ -685,7 +696,7 @@ screens.quizTaste = () => {
     <p class="muted">Tap Yes or No so day-one suggestions fit your taste.</p>
     ${expectationCard("learn")}
     <div class="taste-grid">${tiles}</div>
-    <p class="muted center">${answered} of ${SIM.exampleRecipes.length} answered</p>
+    <p class="muted center">${examples.filter((r) => state.tasteAnswers[r.id]).length} of ${examples.length} answered</p>
     <button class="btn primary block" onclick="finishTaste()">Continue</button>`;
 };
 

@@ -349,7 +349,7 @@ const MAX_PHOTO_QUESTIONS = 3;
 function cropCloseUp(img, x, y) {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
   const w = img.naturalWidth, h = img.naturalHeight;
-  const side = Math.round(Math.min(w, h) * 0.3);
+  const side = Math.round(Math.min(w, h) * 0.2);
   const cx = Math.min(Math.max((x / 100) * w - side / 2, 0), w - side);
   const cy = Math.min(Math.max((y / 100) * h - side / 2, 0), h - side);
   const canvas = document.createElement("canvas");
