@@ -9,7 +9,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
-import { pickTonightRecipes, detectPhotoItems, readReceipt, suggestSwaps } from "./ai.js";
+import { pickTonightRecipes, detectPhotoItems, readReceipt, suggestSwaps, recalibrateRecipe } from "./ai.js";
 import { createStore, supabaseConfigured } from "./lib/store.js";
 import {
   authConfigured, pkcePair, providerAuthorizeUrl, enabledProviders, sendEmailSignIn, verifyEmailCode, exchangeCode,
@@ -423,6 +423,76 @@ async function handleSwaps(req, res) {
   } catch (error) {
     const message = explainError(error);
     writeLog({ type: "ai_error", step: "swaps", model: config.model, latencyMs: Date.now() - started, error: message });
+    sendJson(res, 502, { error: message });
+  }
+}
+
+/* ------------------- AI step: recalibrate a recipe after a swap or left-out ingredient ------------------- */
+// The app sends the recipe as it was, how many steps are done, and what changed. The AI rewrites the rest;
+// code then checks no step still uses something the person doesn't have (lib/recalibrate.js), asks once
+// more if one does, and refuses rather than show a wrong step. The app falls back to its code-only rewrite.
+await import("./public/lib/recalibrate.js");
+
+async function handleRecalibrate(req, res) {
+  const config = readConfig();
+  const body = await readBody(req);
+  const F = globalThis.FFFood;
+  const R = globalThis.FFRecalibrate;
+  const str = (v, n) => String(v ?? "").slice(0, n);
+  const recipe = body.recipe && typeof body.recipe === "object" ? body.recipe : {};
+  const steps = (Array.isArray(recipe.steps) ? recipe.steps : []).slice(0, 40).map((x) => str(x, 600));
+  const stepsDone = Math.max(0, Math.min(steps.length, parseInt(body.stepsDone, 10) || 0));
+  const changes = (Array.isArray(body.changes) ? body.changes : []).slice(0, 10)
+    .filter((c) => c && c.ingredient && ["left out", "swapped"].includes(c.change))
+    .map((c) => ({ ingredient: str(c.ingredient, 100), change: c.change, ...(c.change === "swapped" ? { useInstead: str(c.useInstead, 100) } : {}) }));
+  if (!steps.length || !changes.length) return sendJson(res, 400, { error: "Which recipe and which change?" });
+  const prefs = body.prefs && typeof body.prefs === "object" ? body.prefs : {};
+  const allergies = (Array.isArray(prefs.allergies) ? prefs.allergies : []).filter((a) => a !== "No allergies");
+  const input = {
+    recipe: {
+      name: str(recipe.name, 200), cuisine: str(recipe.cuisine, 60), totalMinutes: parseInt(recipe.minutes, 10) || null, difficulty: str(recipe.difficulty, 20),
+      ingredients: (Array.isArray(recipe.ingredients) ? recipe.ingredients : []).slice(0, 40).map((i) => ({ name: str(i && i.name, 100), amount: str(i && i.qty, 60) })),
+      steps,
+    },
+    stepsAlreadyDone: stepsDone,
+    changes,
+    cookingSkill: str(prefs.skill, 30),
+  };
+  // What's wrong with an answer: a step that uses something they don't have, or a new allergen
+  const problems = (remaining) => {
+    const found = R.stepsUsing(remaining, changes).map((b) => `step "${b.step.slice(0, 80)}" still uses ${b.ingredient}`);
+    for (const a of allergies) {
+      if (remaining.some((t) => F.allergyHits(a, [{ name: t, allergens: F.allergensFor(t) }])) && !steps.some((t) => F.allergyHits(a, [{ name: t, allergens: F.allergensFor(t) }]))) {
+        found.push(`a step now includes something with ${a}, which this person is allergic to`);
+      }
+    }
+    if (!remaining.length && stepsDone < steps.length) found.push("there are no steps left; the dish still needs to be finished");
+    return found;
+  };
+  const started = Date.now();
+  let result;
+  let fixNotes = [];
+  try {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      result = await recalibrateRecipe(input, config, fixNotes);
+      const remaining = (result.toolInput.remainingSteps || []).map((t) => plainText(String(t)).trim()).filter(Boolean).slice(0, 20);
+      fixNotes = problems(remaining);
+      writeLog({ type: "ai_request", step: "recalibrate", attempt, provider: config.provider, model: result.model, latencyMs: Date.now() - started,
+        problems: fixNotes, request: detail(result.request), output: detail(result.toolInput), usage: result.usage });
+      if (!fixNotes.length) {
+        return sendJson(res, 200, {
+          remainingSteps: remaining,
+          minutes: Math.max(5, Math.min(600, parseInt(result.toolInput.totalMinutes, 10) || input.recipe.totalMinutes || 30)),
+          difficulty: ["Easy", "Medium", "Hard"].includes(result.toolInput.difficulty) ? result.toolInput.difficulty : input.recipe.difficulty || "Medium",
+          note: plainText(String(result.toolInput.note || "")).slice(0, 200),
+          model: result.model, attempts: attempt,
+        });
+      }
+    }
+    sendJson(res, 502, { error: `The rewrite still had problems: ${fixNotes.join("; ")}` });
+  } catch (error) {
+    const message = explainError(error);
+    writeLog({ type: "ai_error", step: "recalibrate", model: config.model, latencyMs: Date.now() - started, error: message });
     sendJson(res, 502, { error: message });
   }
 }
@@ -1270,6 +1340,7 @@ export async function handler(req, res) {
     // AI steps
     if (route === "POST /api/tonight") return (await blockedFromAI(req, res)) || (await handleTonight(req, res));
     if (route === "POST /api/swaps") return (await blockedFromAI(req, res)) || (await handleSwaps(req, res));
+    if (route === "POST /api/recalibrate") return (await blockedFromAI(req, res)) || (await handleRecalibrate(req, res));
     if (route === "POST /api/receipt-text") return (await blockedFromAI(req, res)) || (await handleReceiptText(req, res));
     if (route === "POST /api/photo") return (await blockedFromAI(req, res)) || (await handleImageStep(req, res, photoStep));
     if (route === "POST /api/receipt") return (await blockedFromAI(req, res)) || (await handleImageStep(req, res, receiptStep));

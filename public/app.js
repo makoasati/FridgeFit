@@ -1175,8 +1175,8 @@ screens.recipe = () => {
     <h2>${escapeHtml(r.name)}</h2>
     <div style="margin-top:-6px">${foodPoints(listed || { recipeId: id, reason: r.reason }, 8)}</div>
     <div class="facts">
-      <div><b>${r.minutes} min</b><span>About</span></div>
-      <div><b>${escapeHtml(r.difficulty)}</b><span>${r.stepCount} steps</span></div>
+      <div><b>${(adaptedFor(id) || r).minutes} min</b><span>About</span></div>
+      <div><b>${escapeHtml((adaptedFor(id) || r).difficulty)}</b><span>${cookSteps(id).length} steps</span></div>
       <div><b>${toBuyCount(id) ? `${toBuyCount(id)} to buy` : "None"}</b><span>${toBuyCount(id) ? "Ingredients" : "To buy"}</span></div>
     </div>
     ${ratingLine(r) ? `<div class="predicted">${ratingLine(r)}</div>` : ""}
@@ -1298,8 +1298,14 @@ function swapPanel(ing) {
 screens.cook = () => {
   const c = state.cook;
   const r = recipeById(c.recipeId);
-  const total = r.steps.length;
+  const steps = cookSteps(c.recipeId);
+  const total = steps.length;
   const last = c.step === total - 1;
+  if (c.recalibrating) {
+    return `
+    <div class="cook-head"><div class="cook-title">${escapeHtml(r.name)}</div></div>
+    <div class="loading-card"><div class="spinner"></div><span>${escapeHtml(c.recalibrating)}</span></div>`;
+  }
   return `
     <div class="cook-head">
       <div class="cook-title">${escapeHtml(r.name)}</div>
@@ -1309,7 +1315,7 @@ screens.cook = () => {
     ${c.notice ? `<div class="notice">${c.notice}</div>` : ""}
     <div class="step-card">
       <div class="step-num">${c.step + 1}</div>
-      <p class="step-text">${stepText(c.recipeId, r.steps[c.step])}</p>
+      <p class="step-text">${stepText(c.recipeId, steps[c.step])}</p>
     </div>
     ${c.issueOpen ? issueSheet() : `<button class="btn issue block" onclick="openIssue()">${icon("alert", "sm")}Problem with an ingredient?</button>`}
     <div class="row cook-nav">
@@ -1317,7 +1323,7 @@ screens.cook = () => {
       <button class="btn primary" onclick="${last ? "cookDone()" : "cookNext()"}">${last ? "Done" : "Next step"}</button>
     </div>
     <details class="ing-summary"><summary>Ingredients for this recipe</summary>
-      <ul>${currentIngredients(c.recipeId).map((i) => `<li class="${i.leftOut ? "struck" : ""}">${escapeHtml(niceName(i.name))} · ${escapeHtml(showQty(i.qty))}${i.swappedFrom ? ` <span class="muted">(instead of ${escapeHtml(i.swappedFrom.toLowerCase())})</span>` : ""}${i.leftOut ? " (left out)" : ""}</li>`).join("")}</ul>
+      <ul>${currentIngredients(c.recipeId).filter((i) => !i.leftOut).map((i) => `<li>${escapeHtml(niceName(i.name))} · ${escapeHtml(showQty(i.qty))}${i.swappedFrom ? ` <span class="muted">(instead of ${escapeHtml(i.swappedFrom.toLowerCase())})</span>` : ""}</li>`).join("")}</ul>
     </details>`;
 };
 
@@ -1337,6 +1343,8 @@ function inStep(ing, template) {
 
 /* Fill {placeholders} in a step with the current ingredient names; highlight anything changed */
 function stepText(recipeId, template) {
+  // A recalibrated recipe was rewritten for the swaps already: show it as written
+  if (adaptedFor(recipeId)) return escapeHtml(typeof FFUnits !== "undefined" ? FFUnits.convertText(template, unitSystem()) : template);
   const ings = currentIngredients(recipeId);
   // Temperatures and amounts also in the person's measurements: "180C (350°F)"
   const html = escapeHtml(typeof FFUnits !== "undefined" ? FFUnits.convertText(template, unitSystem()) : template);
@@ -1348,7 +1356,7 @@ function stepText(recipeId, template) {
       const words = [...new Set([ing.swappedFrom, ing.canonical].filter(Boolean).map((w) => escapeHtml(w)))].sort((a, b) => b.length - a.length);
       if (!words.length) continue;
       const re = new RegExp(`\\b(${words.map(escRe).join("|")})\\b`, "gi");
-      out = out.replace(re, (m) => (ing.leftOut ? `<s>${m}</s> <mark>(left out)</mark>` : `<mark>${escapeHtml(ing.name.toLowerCase())}</mark>`));
+      out = out.replace(re, (m) => (ing.leftOut ? m : `<mark>${escapeHtml(ing.name.toLowerCase())}</mark>`));   // left out: recalibrate() rewrites the steps before they show
     }
     return out;
   }
@@ -1358,7 +1366,7 @@ function stepText(recipeId, template) {
     const startOfSentence = offset === 0 || /[.!?]\s$/.test(html.slice(Math.max(0, offset - 2), offset));
     const cap = (t) => (startOfSentence ? t.charAt(0).toUpperCase() + t.slice(1) : t);
     const name = escapeHtml(ing.name.toLowerCase());
-    if (ing.leftOut) return `<s>${cap(escapeHtml((ing.swappedFrom || ing.name).toLowerCase()))}</s> <mark>(left out)</mark>`;
+    if (ing.leftOut) return cap(escapeHtml((ing.swappedFrom || ing.name).toLowerCase()));   // recalibrate() rewrites the steps before they show
     return ing.swappedFrom ? `<mark>${cap(name)}</mark>` : cap(name);
   });
 }
@@ -1369,7 +1377,7 @@ function issueSheet() {
   const ings = currentIngredients(c.recipeId).filter((i) => !i.leftOut && (i.pantry || !i.invId || inventoryItem(i.invId) || i.key === c.issueKey));
   if (!c.issueKey) {
     // This step's ingredients first; "Something else" opens the whole list
-    const here = ings.filter((i) => inStep(i, recipeById(c.recipeId).steps[c.step]));
+    const here = ings.filter((i) => inStep(i, cookSteps(c.recipeId)[c.step]));
     const list = c.issueAll || !here.length ? ings : here;
     return `
       <div class="question-card issue-sheet">
@@ -1381,6 +1389,7 @@ function issueSheet() {
       </div>`;
   }
   const ing = ings.find((i) => i.key === c.issueKey);
+  if (c.issueType) return issueSwapChoice(ing);
   return `
     <div class="question-card issue-sheet">
       <div class="q-title">What happened to the ${escapeHtml(ing.name.toLowerCase())}?</div>
@@ -2027,7 +2036,7 @@ async function loadSwaps(recipeId, ingKey) {
   } catch (error) {
     state.swapCache[cacheKey] = { allowed: [leaveOut], hidden: [], error: error.message };
   }
-  if (state.screen === "recipe" && state.currentRecipe === recipeId) render();
+  if ((state.screen === "recipe" && state.currentRecipe === recipeId) || (state.screen === "cook" && state.cook && state.cook.recipeId === recipeId)) render();
 }
 
 function chooseSwap(key, index) {
@@ -2188,10 +2197,14 @@ async function replaceAfterFeedback(prompt, id, ingKey, description) {
 
 /* Step 5: cook */
 function startCooking() {
-  state.cook = { recipeId: state.currentRecipe, step: 0, issueOpen: false, issueKey: null, notice: "",
+  const id = state.currentRecipe;
+  state.cook = { recipeId: id, step: 0, issueOpen: false, issueKey: null, issueType: null, notice: "",
     wentBad: [], wentBadIds: [], usedBeforeBad: [], photo: false, saved: false, process: [], comment: "" };
-  log("Cooking", `Started cooking "${recipeById(state.currentRecipe).name}" (step 1 of ${recipeById(state.currentRecipe).steps.length})`);
+  const changed = recipeChanges(id).length > 0;
+  log("Cooking", `Started cooking "${recipeById(id).name}"${changed && !adaptedFor(id) ? "" : ` (step 1 of ${cookSteps(id).length})`}`);
   go("cook");
+  // Swapped or left out an ingredient on the recipe page: rewrite the recipe before the first step
+  if (changed && !adaptedFor(id)) recalibrate(id, 0);
 }
 
 function cookNext() {
@@ -2199,13 +2212,13 @@ function cookNext() {
   c.step += 1;
   c.issueOpen = false;
   c.notice = "";
-  log("Cooking", `Next → step ${c.step + 1} of ${recipeById(c.recipeId).steps.length}`);
+  log("Cooking", `Next → step ${c.step + 1} of ${cookSteps(c.recipeId).length}`);
   render({ scrollTop: true });
 }
 
 function cookBack() {
   state.cook.step -= 1;
-  log("Cooking", `Back → step ${state.cook.step + 1} of ${recipeById(state.cook.recipeId).steps.length}`);
+  log("Cooking", `Back → step ${state.cook.step + 1} of ${cookSteps(state.cook.recipeId).length}`);
   state.cook.issueOpen = false;
   render({ scrollTop: true });
 }
@@ -2215,7 +2228,7 @@ function cookBack() {
 function leaveCooking() {
   const c = state.cook;
   const r = recipeById(c.recipeId);
-  log("Cooking", `Left cooking "${r.name}" at step ${c.step + 1} of ${r.steps.length}, back to the recipe`);
+  log("Cooking", `Left cooking "${r.name}" at step ${c.step + 1} of ${cookSteps(c.recipeId).length}, back to the recipe`);
   state.currentRecipe = c.recipeId;
   c.issueOpen = false;
   go("recipe");
@@ -2231,6 +2244,8 @@ function openIssue() {
 
 function closeIssue() {
   state.cook.issueOpen = false;
+  state.cook.issueKey = null;
+  state.cook.issueType = null;
   render();
 }
 
@@ -2239,7 +2254,110 @@ function pickIssueIngredient(key) {
   render();
 }
 
-/* Missing or spoiled mid-recipe → update inventory, adapt the recipe (never adding an allergen), log it */
+/* ---- Recalibrating a recipe after a swap or a left-out ingredient ----
+   A step never says "(left out)": when the person swaps or leaves something out, the recipe is rewritten.
+   The real AI rewrites the steps, time and difficulty (/api/recalibrate); without it (demo, AI off, a
+   failure, today's limit), code takes the ingredient out of the steps (lib/recalibrate.js).
+   The swaps themselves stay in state.recipeMods, so the ingredient list, shopping and inventory work as before. */
+
+// What changed in this recipe: [{ ingredient, change: "left out" | "swapped", useInstead }]
+function recipeChanges(recipeId) {
+  return currentIngredients(recipeId).filter((i) => i.swappedFrom).map((i) => (i.leftOut
+    ? { ingredient: i.swappedFrom, change: "left out" }
+    : { ingredient: i.swappedFrom, change: "swapped", useInstead: i.name }));
+}
+const changesKey = (recipeId) => JSON.stringify(recipeChanges(recipeId));
+
+// The rewritten version, if it's still up to date with the person's changes
+function adaptedFor(recipeId) {
+  const a = (state.adapted || {})[recipeId];
+  return a && a.key === changesKey(recipeId) ? a : null;
+}
+
+// The steps to cook from: the rewrite when there is one, otherwise the recipe's own steps
+function cookSteps(recipeId) {
+  const a = adaptedFor(recipeId);
+  return a ? a.steps : recipeById(recipeId).steps;
+}
+
+// Steps as plain text with swaps written in (left-out ingredients still named, so they can be taken out)
+function plainSteps(recipeId) {
+  if (adaptedFor(recipeId)) return cookSteps(recipeId).slice();
+  const r = recipeById(recipeId);
+  const ings = currentIngredients(recipeId);
+  const escRe = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return r.steps.map((step) => {
+    if (/\{\w+\}/.test(step)) {
+      return step.replace(/\{(\w+)\}/g, (m, key) => {
+        const ing = ings.find((i) => i.key === key);
+        return ing ? (ing.leftOut ? ing.swappedFrom : ing.name).toLowerCase() : m;
+      });
+    }
+    let out = step;
+    for (const ing of ings.filter((i) => i.swappedFrom && !i.leftOut)) {
+      out = out.replace(new RegExp(`\\b${escRe(ing.swappedFrom)}\\b`, "gi"), ing.name.toLowerCase());
+    }
+    return out;
+  });
+}
+
+/* Rewrite the steps from `fromStep` on (steps already cooked stay as they were). Shows a loading card on
+   the cooking screen, then the new steps with a note about what changed. */
+async function recalibrate(recipeId, fromStep) {
+  const r = recipeById(recipeId);
+  const before = cookSteps(recipeId).length;
+  const beforeMinutes = (adaptedFor(recipeId) || r).minutes;
+  const steps = plainSteps(recipeId);
+  const changes = recipeChanges(recipeId);
+  const key = changesKey(recipeId);
+  const what = changes.map((ch) => (ch.change === "swapped" ? `${ch.useInstead.toLowerCase()} instead of ${ch.ingredient.toLowerCase()}` : `no ${ch.ingredient.toLowerCase()}`)).join(", ");
+  const c = state.cook;
+  if (c && c.recipeId === recipeId) { c.recalibrating = `Updating the recipe for your changes (${what})...`; render(); }
+
+  let result = null;
+  let why = "";
+  if (BACKEND.mode === "real") {
+    try {
+      const res = await apiFetch("/api/recalibrate", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          recipe: { name: r.name, cuisine: r.cuisine, minutes: beforeMinutes, difficulty: (adaptedFor(recipeId) || r).difficulty,
+            ingredients: currentIngredients(recipeId).filter((i) => !i.leftOut).map((i) => ({ name: i.name, qty: i.qty })), steps },
+          stepsDone: fromStep, changes,
+          prefs: { allergies: state.prefs.allergies, skill: state.prefs.skill },
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "The AI couldn't rewrite the recipe.");
+      result = { steps: steps.slice(0, fromStep).concat(data.remainingSteps), minutes: data.minutes, difficulty: data.difficulty, note: data.note, by: data.model };
+    } catch (error) {
+      why = error.message;
+    }
+  } else {
+    why = "real AI is off";
+  }
+  if (!result) {
+    // Code-only: take each left-out ingredient out of the steps not cooked yet
+    let rest = steps.slice(fromStep);
+    for (const ch of changes.filter((x) => x.change === "left out")) rest = FFRecalibrate.removeIngredient(rest, ch.ingredient);
+    if (!rest.length) rest = ["Finish the dish with what you have, season to taste, and serve."];
+    result = { steps: steps.slice(0, fromStep).concat(rest), minutes: beforeMinutes, difficulty: (adaptedFor(recipeId) || r).difficulty,
+      note: `Steps updated for your changes (${what}).`, by: "code" };
+  }
+  state.adapted = state.adapted || {};
+  state.adapted[recipeId] = { key, steps: result.steps, minutes: result.minutes, difficulty: result.difficulty, note: result.note };
+  log("AI", `Recalibrated "${r.name}" (${what}) by ${result.by === "code" ? `code (${why})` : `real AI (${result.by})`}: ` +
+    `${before} → ${result.steps.length} steps, ${beforeMinutes} → ${result.minutes} min${result.note ? `. ${result.note}` : ""}`);
+  if (c && c.recipeId === recipeId) {
+    c.recalibrating = "";
+    c.step = Math.min(c.step, result.steps.length - 1);
+    const time = result.minutes !== beforeMinutes ? ` Now about ${result.minutes} min.` : "";
+    c.notice = `${escapeHtml(result.note || "Recipe updated for your changes.")}${time}`;
+    if (state.screen === "cook") render({ scrollTop: true });
+  }
+}
+
+/* Mid-recipe: "Don't have it" or "Went bad" → update inventory, then offer swaps. With no swaps, cook without it. */
 function reportIssue(type) {
   const c = state.cook;
   const ing = currentIngredients(c.recipeId).find((i) => i.key === c.issueKey);
@@ -2256,33 +2374,63 @@ function reportIssue(type) {
     if (ing.invId) c.wentBadIds.push(ing.invId);
     log("Inventory", `Spoilage data recorded: ${ing.name} went bad (estimate was "${item ? item.freshness : "n/a"}"), used to improve future freshness estimates`);
   }
+  c.issueType = type;
+  state.currentRecipe = c.recipeId;          // swap suggestions are looked up for this recipe
+  render();
+}
 
-  // Simulated AI adaptation from simulated_responses.js; fall back to leaving it out
-  const plan = ((SIM.ingredientIssues[ing.invId] || SIM.ingredientIssues[ing.key]) || {})[type];
-  let sub = plan && plan.replaceWith;
-  let message = plan ? plan.message : `Leave out the ${ing.name.toLowerCase()} and carry on. The remaining steps are updated.`;
-  const unsafe = sub && ((sub.allergens || []).some((a) => state.prefs.allergies.includes(a)) || (sub.invId && !inventoryItem(sub.invId)) || sub.invId === ing.invId);
-  if (!sub || unsafe) {
-    if (unsafe) message = `Leave out the ${ing.name.toLowerCase()} and carry on. (We skipped a substitute that you don't have or are allergic to.)`;
-    sub = { name: "Leave it out", invId: null, allergens: [], leftOut: true };
+// Swaps that still make sense: not the food that just went missing, and not something else they don't have
+function issueSwaps(ing) {
+  const original = recipeById(state.cook.recipeId).ingredients.find((i) => i.key === ing.key);
+  const list = AI.swapOptions(original.key);
+  const usable = (list.allowed || []).filter((o) => o.name !== "Leave it out" && (!o.invId || (inventoryItem(o.invId) && o.invId !== ing.invId)));
+  return { ...list, usable };
+}
+
+function issueSwapChoice(ing) {
+  const c = state.cook;
+  const { usable, loading } = issueSwaps(ing);
+  const name = escapeHtml(ing.name.toLowerCase());
+  if (loading) {
+    return `<div class="question-card issue-sheet"><div class="q-title">No ${name}</div>
+      <div class="loading-card small"><div class="spinner"></div><span>Finding swaps that fit this recipe...</span></div></div>`;
   }
+  // No swaps: recalibrate without it right away
+  if (!usable.length) { setTimeout(() => chooseIssueSwap(-1), 0); return `<div class="question-card issue-sheet"><div class="q-title">No ${name}. Updating the recipe without it...</div></div>`; }
+  return `
+    <div class="question-card issue-sheet">
+      <div class="q-title">No ${name}? Use one of these instead</div>
+      ${usable.map((o, n) => `<button class="swap-option ${n === 0 ? "best" : ""}" onclick="chooseIssueSwap(${n})">
+        <span><b>${escapeHtml(o.name)}</b>${n === 0 ? ` <span class="best-tag">Suggested</span>` : ""}<small>${escapeHtml(o.note || "")}${o.invId && inventoryItem(o.invId) && !/fridge|kitchen/i.test(o.note || "") ? " · in your kitchen" : ""}</small></span>
+        <span class="use">Use</span></button>`).join("")}
+      <button class="btn ghost block" onclick="chooseIssueSwap(-1)">Cook without it</button>
+    </div>`;
+}
+
+/* The person picked a swap (index into the usable list) or "Cook without it" (-1): record it, then
+   rewrite the steps they haven't cooked yet. */
+function chooseIssueSwap(index) {
+  const c = state.cook;
+  if (!c.issueKey) return;                    // already handled
+  const ing = currentIngredients(c.recipeId).find((i) => i.key === c.issueKey);
+  const option = index >= 0 ? issueSwaps(ing).usable[index] : null;
+  const sub = option ? { ...option, leftOut: false } : { name: "Leave it out", invId: null, allergens: [], leftOut: true };
   const original = recipeById(c.recipeId).ingredients.find((i) => i.key === ing.key);
-  recipeMods(c.recipeId)[ing.key] = { status: "swapped", sub: { ...sub, leftOut: !!sub.leftOut || sub.name === "Leave it out" } };
-  // keep "instead of" pointing at the recipe's original ingredient
+  recipeMods(c.recipeId)[ing.key] = { status: "swapped", sub };
   if (original.name !== ing.name) log("Cooking", `(${ing.name} had replaced ${original.name} earlier)`);
+  log("Cooking", option ? `Chose ${sub.name} instead of ${ing.name}` : `Chose to cook without ${ing.name}`);
   // Another ingredient in this recipe backed by the same food (e.g. extra tomatoes swapped in for spinach) is gone too
   if (ing.invId) {
     currentIngredients(c.recipeId).filter((i) => i.key !== ing.key && i.invId === ing.invId && !i.leftOut).forEach((other) => {
       recipeMods(c.recipeId)[other.key] = { status: "swapped", sub: { name: "Leave it out", invId: null, allergens: [], leftOut: true } };
-      log("Cooking", `Also left out ${other.name}: it was the same ${item ? item.name.toLowerCase() : "ingredient"}`);
+      log("Cooking", `Also left out ${other.name}: it was the same food`);
     });
   }
-  c.lastIssueLeftOut = !!(sub.leftOut || sub.name === "Leave it out");
-  log("AI", `Adapted recipe: ${message} Remaining steps updated.`);
-  c.notice = /steps are updated/i.test(message) ? escapeHtml(message) : `${escapeHtml(message)} Remaining steps are updated.`;
+  c.lastIssueLeftOut = !option;
   c.issueOpen = false;
   c.issueKey = null;
-  render();
+  c.issueType = null;
+  recalibrate(c.recipeId, c.step);
 }
 
 function cookDone() {
