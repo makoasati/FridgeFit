@@ -473,30 +473,16 @@ body.no-log .log-panel, body.no-log .log-toggle { display: none !important; }
 .btn-pair .btn.primary { flex: 1; }
 .btn-pair .btn.ghost { flex: 0 0 auto; }
 
-/* ---------- Cooking: dark, distraction-free ---------- */
-.phone.dark { background: #121413; color: #F2F1EC; border-color: #121413; }
-.phone.dark #appbar { background: #121413; }
-.phone.dark .brand { color: #F2F1EC; }
-.phone.dark .back { background: #1D201F; border-color: #2C302E; color: #F2F1EC; }
-.phone.dark .muted, .phone.dark .small-text { color: #9DA19D; }
-.phone.dark .setup-progress { color: #9DA19D; }
-.phone.dark .setup-progress .bar { background: #2C302E; }
-.phone.dark .setup-progress .bar div { background: #8FB9A0; }
-.phone.dark .btn.primary { background: #F2F1EC; color: #121413; }
-.phone.dark .btn.ghost { background: #1D201F; border-color: #2C302E; color: #F2F1EC; }
-.phone.dark .notice, .phone.dark .question-card, .phone.dark .ing-summary { background: #1A1D1C; border-color: #2C302E; color: #DAD9D3; }
-.phone.dark .chip { background: #1D201F; border-color: #2C302E; color: #F2F1EC; }
-.phone.dark .link { color: #8FB9A0; }
-.phone.dark .account-btn { color: #F2F1EC; background: #1D201F; border-color: #2C302E; }
+/* ---------- Cooking: same look as the rest of the app, distraction-free ---------- */
 .cook-head { display: flex; flex-direction: column; gap: 10px; }
-.cook-title { font-weight: 500; font-size: 13.5px; color: #9DA19D; }
+.cook-title { font-weight: 500; font-size: 13.5px; color: var(--ink-3); }
 .step-card { padding: 28px 0 8px; display: flex; flex-direction: column; gap: 14px; min-height: 230px; }
-.step-num { font-family: var(--serif); font-size: 64px; line-height: 1; color: #8FB9A0; }
-.step-text { margin: 0; font-family: var(--serif); font-size: 25px; line-height: 1.35; letter-spacing: -0.2px; font-weight: 400; }
-.step-text mark { background: none; color: inherit; border-bottom: 1.5px solid #8FB9A0; }
-.step-text s { color: #7A7E7A; }
-.btn.issue { background: transparent; color: #9DA19D; border: 0; height: 36px; font-size: 13.5px; }
-.btn.issue:hover { color: #F2F1EC; }
+.step-num { font-family: var(--serif); font-size: 64px; line-height: 1; color: var(--accent); }
+.step-text { margin: 0; font-family: var(--serif); font-size: 25px; line-height: 1.35; letter-spacing: -0.2px; font-weight: 400; color: var(--ink); }
+.step-text mark { background: none; color: inherit; border-bottom: 1.5px solid var(--accent); }
+.step-text s { color: var(--ink-3); }
+.btn.issue { background: transparent; color: var(--ink-2); border: 0; height: 36px; font-size: 13.5px; }
+.btn.issue:hover { color: var(--ink); }
 .cook-nav .btn:disabled { opacity: 0.35; }
 .issue-sheet { border-left-color: var(--soon); }
 .ing-summary { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; font-size: 14px; }
@@ -674,8 +660,8 @@ a.btn.block { display: flex; }
 .howto li { margin-bottom: 6px; }
 
 /* Cooking: keep the step at the top and the controls near the bottom, within thumb reach */
-.phone.dark .screen-inner { min-height: 100%; }
-.phone.dark .btn.issue, .phone.dark .issue-sheet { margin-top: auto; }
+.phone.cooking .screen-inner { min-height: 100%; }
+.phone.cooking .btn.issue, .phone.cooking .issue-sheet { margin-top: auto; }
 @media (max-width: 900px) { .log-toggle { bottom: 92px; } }
 
 label.btn { cursor: pointer; }
