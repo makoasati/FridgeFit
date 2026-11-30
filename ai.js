@@ -4,6 +4,7 @@
 //   3. readReceipt: read a receipt photo, a grocery order email, or pasted email text, line by line
 //   4. enrichRecipes: one-off tidy-up of imported recipes (scripts/import-mealdb.js --enrich)
 //   5. suggestSwaps: substitutes for one ingredient
+//   6. recalibrateRecipe: rewrite the steps, time and difficulty after a swap or a left-out ingredient
 // Matching food to recipes happens in code (public/lib/food.js, lib/rank.js), not here.
 import Anthropic from "@anthropic-ai/sdk";
 
@@ -449,4 +450,56 @@ export async function suggestSwaps(input, config) {
   const result = await callWithTool(request, "swap_options", config);
   result.options = (result.toolInput.options || []).slice(0, 4);
   return result;
+}
+
+/* --------------- 6. recalibrate a recipe after a swap or a left-out ingredient --------------- */
+
+export const RECALIBRATE_PROMPT = `You rewrite recipe steps inside FridgeFit, a cooking app that helps people cook with what they already have.
+
+The person changed the recipe because they don't have something. You get the recipe (its ingredients and every step), how many steps they have already done, and the changes:
+- "left out": they don't have it and there is no substitute. The rest of the recipe must work without it.
+- "swapped": they are using useInstead in its place.
+
+Rewrite ONLY the steps they haven't done yet, with the rewritten_recipe tool, so the dish works with what they actually have:
+- Never mention a left-out ingredient, or the original of a swap, in any step. Don't write "left out", "skip" or "omit" either: just write the steps as if the recipe never had it.
+- Remove a step that only existed for a left-out ingredient. Merge or reorder steps if that reads better.
+- For a swap, use the new ingredient by name and adjust how and how long it's cooked (canned beans only need warming, frozen spinach needs thawing and squeezing, and so on).
+- Don't add any new ingredient that isn't in the recipe, a swap, or a basic pantry staple (salt, pepper, oil, water).
+- Keep the dish recognizable, keep the person's skill in mind, and keep each step one or two short sentences with time hints where useful.
+- totalMinutes: realistic total time for the whole recipe as now written. difficulty: Easy, Medium or Hard for the new version.
+- note: one short sentence for the person about what changed, for example "Without the tomatoes, the spinach carries the dish, and it's 5 minutes quicker."
+
+${WRITING}`;
+
+const recalibrateTool = {
+  name: "rewritten_recipe",
+  description: "Return the steps the person still has to do, rewritten for their changes, plus the new time and difficulty.",
+  strict: true,
+  input_schema: {
+    type: "object",
+    properties: {
+      remainingSteps: { type: "array", items: { type: "string" } },
+      totalMinutes: { type: "integer" },
+      difficulty: { type: "string", enum: ["Easy", "Medium", "Hard"] },
+      note: { type: "string" },
+    },
+    required: ["remainingSteps", "totalMinutes", "difficulty", "note"],
+    additionalProperties: false,
+  },
+};
+
+// fixNotes: what the code check found wrong in a previous answer, so the model can correct it
+export async function recalibrateRecipe(input, config, fixNotes = []) {
+  const ask = `Rewrite the remaining steps and return them with the rewritten_recipe tool:\n\n${JSON.stringify(input, null, 1)}` +
+    (fixNotes.length ? `\n\nYour previous answer still had these problems. Fix them:\n- ${fixNotes.join("\n- ")}` : "");
+  const request = {
+    model: config.recalibrateModel || config.swapModel || config.model,
+    max_tokens: config.maxTokens ?? 16000,
+    output_config: { effort: config.recalibrateEffort || config.swapEffort || "low" },
+    system: RECALIBRATE_PROMPT,
+    tools: [recalibrateTool],
+    tool_choice: { type: "auto" },      // current models reject a forced tool; the strict tool + instruction keep it reliable
+    messages: [{ role: "user", content: ask }],
+  };
+  return callWithTool(request, "rewritten_recipe", config);
 }
