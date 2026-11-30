@@ -850,6 +850,78 @@ function addItemForm() {
     </div>`;
 }
 
+/* ---- Adding groceries from anywhere: the "+ Add" tab opens this sheet ---- */
+function openAddSheet() {
+  state.addSheet = true;
+  log("Setup", `Opened "+ Add" from the ${state.screen === "perishables" ? "Kitchen" : state.screen} screen`);
+  renderAddSheet();
+}
+function closeAddSheet() {
+  state.addSheet = false;
+  renderAddSheet();
+}
+// Each choice closes the sheet, then runs the same flow as the Add groceries page
+function addVia(how) {
+  state.addSheet = false;
+  log("Setup", `"+ Add" → ${{ photo: "Snap fridge or pantry", receipt: "Receipt or screenshot", paste: "Paste receipt text", type: "Type it in", more: "More ways" }[how]}`);
+  if (how === "photo") return snapFridge(), renderAddSheet();
+  if (how === "receipt") return snapReceipt();
+  if (how === "paste") return pasteReceipt();
+  if (how === "more") return go("addGroceries");
+  // Type it in: the add-item form on the Kitchen page, opened and in view
+  state.adding = state.adding || { when: "soon" };
+  go("perishables");
+  const field = document.getElementById("addName");
+  if (field) { field.scrollIntoView({ block: "center" }); field.focus(); }
+}
+function renderAddSheet() {
+  const el = document.getElementById("addSheet");
+  if (!el) return;
+  const open = !!state.addSheet && state.setupDone;
+  el.classList.toggle("show", open);
+  if (!open) { el.innerHTML = ""; return; }
+  const real = BACKEND.mode === "real";
+  const row = (how, ic, title, hint) => `<button class="add-option" onclick="addVia('${how}')"><span class="option-icon">${icon(ic)}</span>
+    <span><b>${title}</b><small>${hint}</small></span><span class="chev">${icon("chev")}</span></button>`;
+  el.innerHTML = `
+    <div class="add-backdrop" onclick="closeAddSheet()"></div>
+    <div class="add-panel">
+      <div class="add-head"><h3>Add groceries</h3><button class="icon-btn" onclick="closeAddSheet()" aria-label="Close">${icon("x")}</button></div>
+      ${row("photo", "camera", "Snap your fridge or pantry", real ? "AI spots the food and asks about anything unclear" : "Simulated in this demo")}
+      ${row("receipt", "receipt", "Receipt or screenshot", real ? "A paper receipt, or a screenshot of an order" : "Uses a sample receipt in this demo")}
+      ${real ? row("paste", "clipboard", "Paste receipt text", "From an order email or e-receipt") : ""}
+      ${row("type", "pencil", "Type it in", "One item, by hand")}
+      ${real ? `<button class="link" onclick="addVia('more')">More ways: email, forwarding, Outlook</button>` : ""}
+    </div>`;
+}
+
+/* Today: a nudge only when it matters. The kitchen is low (3 or fewer fresh items), or nothing new has been
+   added in 5+ days. "Not now" hides it until the app is opened again. */
+const LOW_KITCHEN = 3;
+const STALE_DAYS = 5;
+function kitchenNudge() {
+  if (!state.setupDone || state.home.mode !== "tonight" || state.nudgeDismissed) return "";
+  const fresh = state.inventory.filter((i) => inventoryItem(i.id) && !i.pantryItem);
+  if (!fresh.length) return "";        // an empty kitchen has its own message in the recipe list
+  const newest = Math.min(...fresh.map((i) => (i.purchasedOn && typeof daysSince === "function" ? daysSince(i.purchasedOn) : 0)));
+  const low = fresh.length <= LOW_KITCHEN;
+  const stale = newest >= STALE_DAYS;
+  if (!low && !stale) return "";
+  const title = low ? `Only ${fresh.length} fresh item${fresh.length === 1 ? "" : "s"} in your kitchen` : `Nothing new added in ${newest} days`;
+  return `
+    <div class="nudge-card">
+      <div><b>${title}</b><small>Add what you've bought so tonight's picks use what you really have.</small></div>
+      <div class="row">
+        <button class="btn primary small" onclick="logNudge('photo'); addVia('photo')">${icon("camera", "sm")}Snap fridge</button>
+        <button class="btn ghost small" onclick="logNudge('receipt'); addVia('receipt')">${icon("receipt", "sm")}Receipt</button>
+        <button class="link" onclick="logNudge('dismiss'); state.nudgeDismissed = true; render()">Not now</button>
+      </div>
+    </div>`;
+}
+function logNudge(choice) {
+  log("Setup", `Kitchen nudge on Today: ${choice === "dismiss" ? "Not now" : choice === "photo" ? "Snap fridge" : "Receipt"}`);
+}
+
 function pickAddWhen(k) {
   state.adding = { when: k, name: document.getElementById("addName").value, qty: document.getElementById("addQty").value };
   render();
@@ -941,7 +1013,7 @@ screens.home = () => {
       : h.list.length
         ? sortedForShow(h.list).map(recipeCard).join("")
         : h.mode === "tonight" && !state.inventory.some((i) => inventoryItem(i.id))
-          ? `<div class="notice">Your grocery list is empty, so there's nothing to cook around yet. <button class="link" onclick="go('addGroceries')">Add groceries</button></div>`
+          ? `<div class="notice">Your grocery list is empty, so there's nothing to cook around yet. <button class="link" onclick="openAddSheet()">Add groceries</button></div>`
           : `<p class="muted center">No recipes match that yet. Try another search or chip.</p>`;
   const pending = BACKEND.available && state.pendingFollowUp;
   return `
@@ -955,6 +1027,7 @@ screens.home = () => {
         <span><b>How was the ${escapeHtml(pending.recipeName || "meal")}?</b><small>Rate it and tell us what's left. It makes tomorrow's picks better.</small></span>
         <span class="chev">${icon("chev")}</span>
       </button>` : ""}
+    ${kitchenNudge()}
     <form class="search" onsubmit="event.preventDefault(); runSearch()">
       ${icon("search")}
       <input id="searchBox" type="search" enterkeyhint="search" placeholder="Search recipes or ingredients" value="${escapeHtml(h.query)}">
@@ -2807,8 +2880,9 @@ function renderAppBar() {
       : accountButton()}`;
   const bar = document.getElementById("tabbar");
   bar.classList.toggle("show", withTabs);
-  bar.innerHTML = withTabs ? tabs.map((t) => `
-    <button class="tab ${t.screen === active ? "on" : ""}" onclick="${t.screen === active && !onTab ? `go('${t.screen}')` : t.onclick}" ${t.screen === active ? 'aria-current="page"' : ""}>${icon(t.icon)}${t.label}</button>`).join("") : "";
+  bar.innerHTML = withTabs ? tabs.map((t) => (t.screen === "add"
+      ? `<button class="tab add" onclick="${t.onclick}" aria-label="Add groceries"><span class="add-circle">${icon("plus")}</span>${t.label}</button>`
+      : `<button class="tab ${t.screen === active ? "on" : ""}" onclick="${t.screen === active && !onTab ? `go('${t.screen}')` : t.onclick}" ${t.screen === active ? 'aria-current="page"' : ""}>${icon(t.icon)}${t.label}</button>`)).join("") : "";
 }
 
 /* Bottom tabs, once setup is done. Account only for signed-in (non-local) users. */
@@ -2817,6 +2891,7 @@ function tabList() {
   const tabs = [
     { screen: "home", label: "Today", icon: "home", onclick: "state.screen === 'home' ? backToTonight() : go('home')" },
     { screen: "perishables", label: "Kitchen", icon: "fridge", onclick: "go('perishables')" },
+    { screen: "add", label: "Add", icon: "plus", onclick: "openAddSheet()" },
     { screen: "shopping", label: (typeof shoppingOpen === "function" && shoppingOpen().length) ? `List (${shoppingOpen().length})` : "List", icon: "clipboard", onclick: "go('shopping')" },
     { screen: "saved", label: "Cookbook", icon: "book", onclick: "go('saved')" },
   ];
@@ -2833,6 +2908,7 @@ function render(opts = {}) {
   renderAppBar();
   screenEl.innerHTML = `<div class="screen-inner">${screens[state.screen]()}</div>`;
   screenEl.scrollTop = keepScroll;
+  renderAddSheet();
   if (typeof afterRender === "function") afterRender();   // account.js: save whatever changed
 }
 
