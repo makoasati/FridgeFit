@@ -67,18 +67,22 @@ function currentUser(req) {
   return null;
 }
 
+// Demo visitors get their own fresh account (so nobody sees anyone else's groceries), on this domain
+const DEMO_DOMAIN = "demo.fridgefit.app";
+const isDemo = (user) => !!user && String(user.email || "").endsWith("@" + DEMO_DOMAIN);
+
 function startSession(req, res, user) {
   addCookie(req, res, SESSION_COOKIE, seal({ id: user.id, email: user.email, exp: Date.now() + SESSION_DAYS * 864e5 }), SESSION_DAYS * 86400);
 }
 
-const dailyLimit = () => Number(readConfig().aiDailyLimit) || 40;
+const dailyLimit = (user) => isDemo(user) ? Number(readConfig().demoAiDailyLimit) || 15 : Number(readConfig().aiDailyLimit) || 40;
 
 function status(req) {
   const config = readConfig();
   const user = currentUser(req);
   const base = {
     signedIn: !!user,
-    user: user ? { email: user.email, local: !!user.local, admin: isAdmin(user) } : null,
+    user: user ? { email: user.email, local: !!user.local, admin: isAdmin(user), demo: isDemo(user) } : null,
     accounts: LOCAL_MODE ? "local" : store && authConfigured() ? "ready" : "not-set-up",
     devLogin: devLoginAllowed(),
     providers: signInProviders(),
@@ -1117,6 +1121,33 @@ async function devLogin(req, res) {
   redirect(res, "/");
 }
 
+/* "Try the demo": a new, empty account for each visitor, no email or password. Capped per day
+   (demoDailyLimit in config.json, default 30) so the link can't run up the AI bill. */
+async function demoLogin(req, res) {
+  if (LOCAL_MODE) { startSession(req, res, LOCAL_USER); return sendJson(res, 200, { ok: true }); }
+  if (!requireAccounts(res)) return;
+  try {
+    const base = process.env.SUPABASE_URL.replace(/\/+$/, "") + "/auth/v1/admin/users";
+    const key = (process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY).trim();
+    const headers = { apikey: key, ...(key.startsWith("eyJ") ? { Authorization: `Bearer ${key}` } : {}), "Content-Type": "application/json" };
+    const today = new Date().toISOString().slice(0, 10);
+    const list = await (await fetch(`${base}?per_page=1000`, { headers })).json();
+    const madeToday = (list.users || []).filter((u) => String(u.email || "").endsWith("@" + DEMO_DOMAIN) && String(u.created_at || "").startsWith(today)).length;
+    if (madeToday >= (Number(readConfig().demoDailyLimit) || 30)) {
+      return sendJson(res, 429, { error: "The demo is busy today. Please sign in with Google or your email instead." });
+    }
+    const email = `demo-${crypto.randomBytes(5).toString("hex")}@${DEMO_DOMAIN}`;
+    const created = await fetch(base, { method: "POST", headers, body: JSON.stringify({ email, email_confirm: true }) });
+    if (!created.ok) throw new Error(`Supabase said ${created.status}`);
+    startSession(req, res, { id: (await created.json()).id, email });
+    writeLog({ type: "auth", event: "signed_in", provider: "demo" });
+    sendJson(res, 200, { ok: true });
+  } catch (error) {
+    writeLog({ type: "auth_error", step: "demo", error: error.message });
+    sendJson(res, 500, { error: "Couldn't start the demo. Please try again, or sign in." });
+  }
+}
+
 async function devFindOrCreateUser(email) {
   const base = process.env.SUPABASE_URL.replace(/\/+$/, "") + "/auth/v1/admin/users";
   const key = (process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY).trim();
@@ -1175,7 +1206,7 @@ async function blockedFromAI(req, res) {
   if (s.mode !== "real") { sendJson(res, 409, { error: `Real AI is off: ${s.reason}` }); return true; }
   const user = requireUser(req, res);
   if (!user) return true;
-  const usage = await chargeAI(store, user, dailyLimit());
+  const usage = await chargeAI(store, user, dailyLimit(user));
   if (!usage.allowed) {
     writeLog({ type: "ai_limit", limit: usage.limit });
     sendJson(res, 429, { error: `You've used today's ${usage.limit} AI requests. They reset at midnight UTC.`, limitReached: true, limit: usage.limit });
@@ -1200,12 +1231,13 @@ export async function handler(req, res) {
     if (route === "GET /auth/callback") return await finishSignIn(req, res);
     if (route === "POST /auth/logout") return await signOut(req, res);
     if (route === "GET /auth/dev-login") return await devLogin(req, res);
+    if (route === "POST /auth/demo") return await demoLogin(req, res);
 
     // The person's saved data
     if (route === "GET /api/me") {
       const q = new URL(req.url, "http://localhost").searchParams;
       return await withUser(req, res, async (user) => ({
-        ...(await loadMe(store, user, { limit: dailyLimit() })),
+        ...(await loadMe(store, user, { limit: dailyLimit(user) })),
         history: await history(store, user, { today: q.get("today"), tzOffset: q.get("tz"), catalog: await loadCatalog().catch(() => []) }),
       }));
     }

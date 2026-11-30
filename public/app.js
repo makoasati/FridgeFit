@@ -1071,7 +1071,7 @@ function foodPoints(entry, max = 4) {
   const chip = (it) => {
     const level = it.pantryItem ? "pantry" : it.pastLife ? "urgent" : it.urgency || "week";
     const when = itemTimeline(it);
-    return `<li class="fp ${level}" title="${escapeHtml(it.freshness || "")}"><span class="fp-dot"></span>${escapeHtml(it.name)}${when ? `<span class="fp-when">${escapeHtml(when)}</span>` : ""}</li>`;
+    return `<li class="fp ${level}" title="${escapeHtml(it.freshness || "")}"><span class="fp-dot"></span><span>${escapeHtml(it.name)}${when ? `<span class="fp-when">, ${escapeHtml(when)}</span>` : ""}</span></li>`;
   };
   const shown = items.slice(0, max).map(chip);
   if (items.length > max) shown.push(`<li class="fp more">+${items.length - max} more</li>`);
@@ -1080,6 +1080,13 @@ function foodPoints(entry, max = 4) {
 }
 
 // Colored time and match badges: green fits / mostly have it, amber close, red over / mostly missing
+/* Difficulty as 1-3 bars (Easy, Medium, Hard), centered like the other badge icons */
+function levelIcon(difficulty) {
+  const level = { Easy: 1, Medium: 2, Hard: 3 }[difficulty] || 2;
+  const bars = ["M6 18v-4", "M12 18v-8", "M18 18v-12"].map((d, i) => `<path d="${d}"${i < level ? "" : ' opacity="0.3"'}/>`).join("");
+  return `<svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width:2.6">${bars}</svg>`;
+}
+
 function statBadges(r) {
   const tonight = minutesTonight();
   const t = !r.minutes ? "" : r.minutes <= tonight ? "good" : r.minutes <= tonight + 15 ? "mid" : "bad";
@@ -1087,7 +1094,7 @@ function statBadges(r) {
   return `
     <span class="stat ${t}" title="${r.minutes <= tonight ? "Fits your cooking time" : "Longer than your cooking time"}">${icon("clock", "sm")}${r.minutes} min</span>
     ${toBuy ? "" : `<span class="stat good" title="Pantry staples like oil and salt are assumed on hand">${icon("check", "sm")}Have everything</span>`}
-    <span class="stat plain">${icon("gauge", "sm")}${escapeHtml(r.difficulty || "")}</span>`;
+    <span class="stat plain">${levelIcon(r.difficulty)}${escapeHtml(r.difficulty || "")}</span>`;
 }
 
 // Spoilage first, then match. Order by:
