@@ -227,7 +227,7 @@ function emailSourceCards(real) {
   return [
     FORWARD.available ? sourceCard({ key: "forward", icon: "forward", onclick: "openForward()",
       title: { first: "Forward receipts by email", again: "Check forwarded receipts" },
-      hint: "Forward receipts to FridgeFit's address, by hand or automatically. Works with Gmail and any email." }) : "",
+      hint: "Soon, FridgeFit will read grocery receipts and order emails from your inbox automatically. For now, forward them to us, by hand or set up once." }) : "",
     OUTLOOK.configured ? sourceCard({ key: "outlook", icon: "inbox", onclick: "openOutlook()",
       title: { first: "Connect Outlook", again: "Scan Outlook again" },
       hint: "Outlook or Hotmail. Finds grocery receipts from the last 3 weeks. Read-only." }) : "",

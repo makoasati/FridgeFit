@@ -1335,6 +1335,7 @@ export async function handler(req, res) {
     if (route === "POST /api/recipes/similar") return await recipeRoute(req, res, (c, ctx, b) => rank.similar(c, ctx, String(b.recipeId || "")));
     if (route === "POST /api/recipes/replacement") return await recipeRoute(req, res, (c, ctx, b) => rank.replacement(c, ctx, String(b.recipeId || ""), String(b.prompt || ""), b.ingKey ? String(b.ingKey) : null));
     if (route === "POST /api/recipes/next") return await recipeRoute(req, res, (c, ctx) => rank.next(c, ctx));
+    if (route === "POST /api/recipes/taste") return await recipeRoute(req, res, (c, ctx) => rank.tasteExamples(c, ctx));
     if (route === "POST /api/recipes/get") return await recipeRoute(req, res, (c, ctx, b) => rank.byIds(c, ctx, (Array.isArray(b.ids) ? b.ids : []).slice(0, 100).map(String)));
 
     // AI steps

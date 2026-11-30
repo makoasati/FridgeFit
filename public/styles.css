@@ -794,3 +794,4 @@ label.btn { cursor: pointer; }
 .gone-name { font-weight: 600; }
 .item-row.gone-row { flex-wrap: wrap; }
 .item-row.gone-row .chips { width: 100%; }
+.center-spinner { margin: 28px auto; }
