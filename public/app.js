@@ -1655,7 +1655,7 @@ function addTyped(field) {
   const input = document.getElementById(`tagInput-${field}`);
   const text = (input ? input.value : "").trim();
   if (!text) return toast("Type a food first, then tap Add.");
-  addTag(field, text);
+  addTag(field, text, true);
 }
 
 function tagSuggest(field) {
@@ -1699,21 +1699,23 @@ function tagKey(event, field) {
     event.preventDefault();
     const typed = event.target.value.trim();
     if (n) tagChoose(field, tagPick.active);
-    else if (typed) addTag(field, typed);
+    else if (typed) addTag(field, typed, true);
   } else if (event.key === "Escape") {
     tagHide(field);
   } else if (event.key === "Backspace" && !event.target.value) {
     const chosen = state.prefs[field].filter((v) => v !== TAG_NONE[field]);
-    if (chosen.length) removeTag(field, chosen[chosen.length - 1]);
+    if (chosen.length) removeTag(field, chosen[chosen.length - 1], true);
   }
 }
 
 function tagChoose(field, i) {
   const o = tagPick.options[i];
-  if (o) addTag(field, o.startsWith("__add__") ? o.slice(7) : o);
+  if (o) addTag(field, o.startsWith("__add__") ? o.slice(7) : o, true);
 }
 
-function addTag(field, raw) {
+/* fromInput: the person was typing in the search box (a dropdown pick, Enter, Add). Only then does
+   the cursor go back to the box with the dropdown open; tapping a preset button leaves both closed. */
+function addTag(field, raw, fromInput = false) {
   const text = String(raw || "").trim().replace(/\s+/g, " ");
   if (!text) return;
   const known = TAG_SOURCES[field]().find((o) => o.toLowerCase() === text.toLowerCase());
@@ -1723,14 +1725,14 @@ function addTag(field, raw) {
   state.prefs[field] = list;
   log("Setup", `Added ${field === "allergies" ? "an allergy" : "a dislike"}: ${value}`);
   render();
-  const input = document.getElementById(`tagInput-${field}`);
+  const input = fromInput && document.getElementById(`tagInput-${field}`);
   if (input) { input.focus(); tagSuggest(field); }
 }
 
-function removeTag(field, value) {
+function removeTag(field, value, fromInput = false) {
   state.prefs[field] = state.prefs[field].filter((v) => v !== value && v !== TAG_NONE[field]);
   render();
-  const input = document.getElementById(`tagInput-${field}`);
+  const input = fromInput && document.getElementById(`tagInput-${field}`);
   if (input) input.focus();
 }
 
