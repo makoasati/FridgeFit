@@ -22,6 +22,7 @@ import {
 } from "./lib/user-data.js";
 import * as rank from "./lib/rank.js";
 import { learnedForAI, predictRating, earlyRating, globalStats } from "./lib/learn.js";
+import { cleanRecipeSteps } from "./lib/steps.js";
 import {
   gmailMessageText, gmailHeader, fromIsAuthentic, ownerOf, senderCodeIn, gmailForwardingConfirmation, addressesIn, newSenderCode,
   outlookAuthorizeUrl, OUTLOOK_TOKEN_URL, OUTLOOK_SCOPES, pickOutlookReceipts, outlookMessageText,
@@ -210,8 +211,11 @@ async function loadCatalog() {
       all.push(...page);
       if (page.length < 1000) break;
     }
-    catalogCache = { at: Date.now(), recipes: all, loading: null };
-    return all;
+    // Story-style "steps" can't be cooked from: trim chatty intros, leave out recipes that are mostly story
+    const cookable = all.map(cleanRecipeSteps).filter(Boolean);
+    if (cookable.length < all.length) writeLog({ type: "catalog", event: "left_out_story_recipes", count: all.length - cookable.length });
+    catalogCache = { at: Date.now(), recipes: cookable, loading: null };
+    return cookable;
   })();
   try { return await catalogCache.loading; } finally { catalogCache.loading = null; }
 }
