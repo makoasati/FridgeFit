@@ -904,6 +904,7 @@ function perishableRow(item) {
   return `
     <div class="item-row">
       <span class="item-emoji">${item.emoji}</span>
+      ${typeof isCloseUp === "function" && isCloseUp(item.thumb) ? `<button class="item-thumb ${state.zoomItem === item.id ? "big" : ""}" onclick="state.zoomItem = state.zoomItem === '${item.id}' ? null : '${item.id}'; render()" aria-label="See ${escapeHtml(item.name)} in your photo" title="Tap to zoom"><img src="${item.thumb}" alt=""></button>` : ""}
       <div class="item-main">
         <div class="item-name">${escapeHtml(item.name)} <span class="qty">· ${escapeHtml(item.qty)}</span></div>
         <span class="fresh-tag ${item.urgency}">${item.freshness}</span>

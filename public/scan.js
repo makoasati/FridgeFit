@@ -229,6 +229,7 @@ async function readScan() {
       if (data.photoProblem && !data.items.length) throw new Error(`We couldn't read this photo: ${data.photoProblem} Try another one with good light.`);
       s.items = data.items;
       s.questions = data.unclear.map((u, n) => newQuestion(`p${n}`, u.description, u.guesses, { x: u.x, y: u.y }));
+      addCloseUps(s);
       log("AI", `Photo (${data.model}): found ${data.items.length} item(s): ${data.items.map((i) => `${i.name} (${i.confidence})`).join(", ") || "none"}; ${data.unclear.length} marked "?": ${data.unclear.map((u) => u.description).join("; ") || "none"}`);
     }
     s.stage = "review";
@@ -339,18 +340,47 @@ function newQuestion(id, detail, guesses, extra = {}) {
 
 const findQuestion = (id) => state.scan && state.scan.questions.find((q) => q.id === id);
 
+/* Close-ups: a small square cut from the fridge photo around each item and each "?" (the AI gives
+   the center as x/y percentages). Shown next to the question and on the item in the Kitchen, so people
+   don't have to scroll back up to the photo. Saved with the item (a ~5 KB JPEG), the full photo is not. */
+const CLOSE_UP_PX = 160;
+function cropCloseUp(img, x, y) {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  const w = img.naturalWidth, h = img.naturalHeight;
+  const side = Math.round(Math.min(w, h) * 0.3);
+  const cx = Math.min(Math.max((x / 100) * w - side / 2, 0), w - side);
+  const cy = Math.min(Math.max((y / 100) * h - side / 2, 0), h - side);
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = CLOSE_UP_PX;
+  canvas.getContext("2d").drawImage(img, cx, cy, side, side, 0, 0, CLOSE_UP_PX, CLOSE_UP_PX);
+  return canvas.toDataURL("image/jpeg", 0.8);
+}
+function addCloseUps(s) {
+  if (!s.dataUrl) return;
+  const img = new Image();
+  img.onload = () => {
+    for (const thing of [...s.items, ...s.questions]) {
+      try { thing.thumb = cropCloseUp(img, thing.x, thing.y) || undefined; } catch {}
+    }
+    if (state.scan === s) render();
+  };
+  img.src = s.dataUrl;
+}
+const isCloseUp = (t) => typeof t === "string" && t.startsWith("data:image/jpeg;base64,");
+const closeUpImg = (t, cls = "close-up") => (isCloseUp(t) ? `<img class="${cls}" src="${t}" alt="Close-up from your photo">` : "");
+
 function questionCard(q, number) {
   const badge = number ? `<span class="q-badge">? ${number}</span>` : "";
   if (q.status === "answered") {
-    return `<div class="q-done">${number ? `<span class="q-badge done">${icon("check", "sm")} ${number}</span>` : icon("check", "sm")} ${escapeHtml(q.detail)}: <b>${escapeHtml(q.answer)}</b>, ${ADD_WHEN[q.when].label.toLowerCase()} <button class="link" onclick="reopenQuestion('${q.id}')">Change</button></div>`;
+    return `<div class="q-done">${number ? `<span class="q-badge done">${icon("check", "sm")} ${number}</span>` : icon("check", "sm")} ${closeUpImg(q.thumb, "close-up mini")}${escapeHtml(q.detail)}: <b>${escapeHtml(q.answer)}</b>, ${ADD_WHEN[q.when].label.toLowerCase()} <button class="link" onclick="reopenQuestion('${q.id}')">Change</button></div>`;
   }
   if (q.status === "skipped") {
-    return `<div class="q-done muted">${number ? `<span class="q-badge done">${number}</span>` : ""} ${escapeHtml(q.detail)}: skipped <button class="link" onclick="reopenQuestion('${q.id}')">Change</button></div>`;
+    return `<div class="q-done muted">${number ? `<span class="q-badge done">${number}</span>` : ""} ${closeUpImg(q.thumb, "close-up mini")}${escapeHtml(q.detail)}: skipped <button class="link" onclick="reopenQuestion('${q.id}')">Change</button></div>`;
   }
   return `
     <div class="question-card ask" id="q-${q.id}">
       <div class="q-title">${badge} What is this?</div>
-      <p class="q-text">${escapeHtml(q.detail)}</p>
+      <div class="q-head">${closeUpImg(q.thumb)}<p class="q-text">${escapeHtml(q.detail)}</p></div>
       ${q.guesses.length ? `<div class="chips">${q.guesses.map((g, i) => chip(g, q.draft === g, `pickGuess('${q.id}', ${i})`)).join("")}</div>` : ""}
       <div class="answer-row">
         <input id="qa-${q.id}" value="${escapeHtml(q.draft)}" placeholder="Type or say what it is" oninput="draftAnswer('${q.id}', this.value)">
@@ -603,6 +633,7 @@ function scanItemsToInventory(items, source) {
       highRisk: known ? known.highRisk : category === "Meat" || category === "Dairy" || FFFood.isHighRisk(it.name),
       status: "detected",
       source,
+      ...(isCloseUp(it.thumb) ? { thumb: it.thumb } : {}),
     };
   });
 }
@@ -750,7 +781,7 @@ function commitScan() {
   const s = state.scan;
   const found = scanItemsToInventory(s.items, s.source);
   const answered = s.questions.filter((q) => q.status === "answered")
-    .map((q) => makeUserItem(q.answer, (q.guess && q.guess.amount) || "some", q.when, "You told us what this is"));
+    .map((q) => Object.assign(makeUserItem(q.answer, (q.guess && q.guess.amount) || "some", q.when, "You told us what this is"), isCloseUp(q.thumb) ? { thumb: q.thumb } : {}));
   const pantry = pantryToInventory(s.pantry, s.source);
   const { added, already } = mergeInventory([...found, ...answered, ...pantry]);
   const unanswered = s.questions.filter((q) => q.status === "open").length;
