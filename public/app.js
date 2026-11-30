@@ -2669,7 +2669,7 @@ function tabList() {
 function render(opts = {}) {
   const screenEl = document.getElementById("screen");
   const keepScroll = opts.scrollTop ? 0 : screenEl.scrollTop;   // keep place when tapping chips
-  document.querySelector(".phone").classList.toggle("dark", state.screen === "cook");
+  document.querySelector(".phone").classList.toggle("cooking", state.screen === "cook");   // layout only: same colors as every other screen
   renderAppBar();
   screenEl.innerHTML = `<div class="screen-inner">${screens[state.screen]()}</div>`;
   screenEl.scrollTop = keepScroll;
