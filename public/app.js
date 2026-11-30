@@ -461,7 +461,22 @@ function setUnits(system) {
   log("Setup", `Measurements: ${system === "us" ? "US (cups, oz, °F)" : "metric (g, ml, °C)"}`);
   render();
 }
-const showQty = (qty) => (typeof FFUnits !== "undefined" ? FFUnits.formatAmount(qty, unitSystem()) : qty);
+const showQty = (qty) => niceQty(typeof FFUnits !== "undefined" ? FFUnits.formatAmount(qty, unitSystem()) : qty);
+/* Recipe amounts as written by TheMealDB ("1 Bulb", "2 1/2 Tbs", "To taste") → "1 bulb", "2½ tbsp", "to taste" */
+const FRACTIONS = { "1/2": "½", "1/3": "⅓", "2/3": "⅔", "1/4": "¼", "3/4": "¾", "1/8": "⅛" };
+function niceQty(text) {
+  return String(text ?? "")
+    .replace(/[A-Za-z]+/g, (w) => (/^[A-Z]{1,2}$/.test(w) ? w : w.toLowerCase()))   // keep °F, °C
+    .replace(/\b(tbs|tbls|tblsp|tbl)\b\.?/g, "tbsp")
+    .replace(/(\d) (\d\/\d)\b/g, (m, a, f) => (FRACTIONS[f] ? a + FRACTIONS[f] : m))
+    .replace(/(^|[^\d\/])(\d\/\d)\b/g, (m, p, f) => p + (FRACTIONS[f] || f));
+}
+/* Ingredient names in sentence case with US spelling: "Green Chilli" → "Green chili", "Greek Yogurt" stays Greek */
+const KEEP_CAPS = /^(Greek|Parmesan|Parmigiano|Reggiano|Dijon|Worcestershire|Cajun|Italian|Thai|Chinese|Mexican|French|Spanish|Japanese|Korean|Indian|English|Gruyère|Gruyere|Tabasco|Sriracha)$/;
+function niceName(name) {
+  const words = String(name || "").replace(/\bchillies\b/gi, "chilies").replace(/\bchilli\b/gi, "chili").split(" ");
+  return words.map((w, i) => (i === 0 ? w.charAt(0).toUpperCase() + w.slice(1) : KEEP_CAPS.test(w) ? w : w.toLowerCase())).join(" ");
+}
 function unitsToggle() {
   const s = unitSystem();
   return `<div class="seg" role="group" aria-label="Measurements">
@@ -967,7 +982,7 @@ function runSearchFor(text) {
   runSearch();
 }
 
-/* ---- Saved tab: recipes saved for later and meals saved to the cookbook ---- */
+/* ---- Cookbook tab: recipes saved to cook later, and meals you cooked and saved ---- */
 screens.saved = () => {
   const savedIds = state.saved.filter((id) => recipeById(id));
   // Each saved recipe: tap to open it, and add what's missing to the shopping list right here
@@ -978,7 +993,7 @@ screens.saved = () => {
     const action = !need.length
       ? `<span class="saved-status good">${icon("check", "sm")}You have everything</span>`
       : !notYet.length
-        ? `<button class="saved-status listed" onclick="go('shopping')">${icon("check", "sm")}All ${need.length} on your list</button>`
+        ? `<button class="saved-status listed" onclick="go('shopping')">${icon("check", "sm")}On your shopping list</button>`
         : `<button class="btn ghost small" onclick="addRecipeToShopping('${id}')">${icon("clipboard")}Add ${notYet.length} missing to list</button>`;
     return `<div class="saved-item">
       <button class="saved-row" onclick="openRecipe('${id}')">
@@ -989,12 +1004,12 @@ screens.saved = () => {
   };
   const cooked = (state.cookbook || []).filter((m) => m.recipeId && recipeById(m.recipeId));
   return `
-    <h2>Saved</h2>
+    <h2>Cookbook</h2>
     ${savedIds.length || cooked.length ? "" : `
-      <div class="empty-state"><div class="icon-hero">${icon("bookmark")}</div><h3>Nothing saved yet</h3>
-        <p class="muted">Tap Save on a recipe to keep it here for another night.</p></div>`}
-    ${savedIds.length ? `<h4 class="group-title">For later · ${savedIds.length}</h4>` + savedIds.map((id) => row(id, `${recipeById(id).minutes} min · ${matchPercent(id)}% grocery match`)).join("") : ""}
-    ${cooked.length ? `<h4 class="group-title">Your cookbook · ${cooked.length}</h4>` + cooked.map((m) => row(m.recipeId, "Cooked and saved")).join("") : ""}`;
+      <div class="empty-state"><div class="icon-hero">${icon("book")}</div><h3>Your cookbook is empty</h3>
+        <p class="muted">Tap Save to cookbook on any recipe to keep it here for another night.</p></div>`}
+    ${savedIds.length ? `<h4 class="group-title">Want to cook · ${savedIds.length}</h4>` + savedIds.map((id) => row(id, `${recipeById(id).minutes} min · ${matchPercent(id)}% grocery match`)).join("") : ""}
+    ${cooked.length ? `<h4 class="group-title">You've cooked · ${cooked.length}</h4>` + cooked.map((m) => row(m.recipeId, "Cooked and saved")).join("") : ""}`;
 };
 
 /* Filter chips that match tags the real catalog actually has */
@@ -1075,7 +1090,7 @@ function recipeCard(entry) {
   const r = recipeById(entry.recipeId);
   if (!r) return "";
   const saved = state.saved.includes(r.id);
-  const meta = [ratingLine(r), saved ? "Saved" : ""].filter(Boolean).join(" · ");
+  const meta = [ratingLine(r), saved ? "In your cookbook" : ""].filter(Boolean).join(" · ");
   return `
     <div class="recipe-card ${state.home.highlight === r.id ? "updated" : ""}" onclick="openRecipe('${r.id}')">
       ${state.home.highlight === r.id ? `<span class="updated-tag">Updated for you</span>` : ""}
@@ -1123,7 +1138,7 @@ screens.recipe = () => {
 
     <div class="btn-pair">
       <button class="btn primary" onclick="cookNow()">Start cooking</button>
-      <button class="btn ghost" onclick="saveForLater()" ${isSaved ? "disabled" : ""}>${icon("bookmark")}${isSaved ? "Saved" : "Save"}</button>
+      <button class="btn ghost" onclick="saveForLater()" ${isSaved ? "disabled" : ""}>${icon("book")}${isSaved ? "In cookbook" : "Save to cookbook"}</button>
     </div>
 
     <div class="feedback-box">
@@ -1159,7 +1174,7 @@ function freshnessCard(recipeId) {
       <div class="question-card fresh-check" id="freshCheck">
         <div class="q-title">Freshness check</div>
         <p class="q-text">${check.question}</p>
-        <p class="muted small-text">It's near its estimated range (${inventoryItem(check.invId).freshness.toLowerCase()}).</p>
+        <p class="muted small-text">${escapeHtml(inventoryItem(check.invId).freshness)}.</p>
         <div class="row">
           <button class="btn ghost" onclick="answerFreshness('${check.invId}','yes')">Yes, it's fresh</button>
           <button class="btn ghost" onclick="answerFreshness('${check.invId}','no')">No</button>
@@ -1188,7 +1203,7 @@ function ingredientRow(recipeId, ing) {
     <div class="ing ${have ? "" : "is-missing"} ${state.review.swapFor === ing.key ? "open" : ""}">
       <div class="ing-row">
         <div class="ing-main">
-          <div class="ing-name">${escapeHtml(ing.name)} <span class="qty">· ${escapeHtml(showQty(ing.qty))}</span></div>
+          <div class="ing-name">${escapeHtml(niceName(ing.name))} <span class="qty">· ${escapeHtml(showQty(ing.qty))}</span></div>
           ${status}${swapped}
         </div>
         <div class="ing-actions">
@@ -1247,7 +1262,7 @@ screens.cook = () => {
       <button class="btn primary" onclick="${last ? "cookDone()" : "cookNext()"}">${last ? "Done" : "Next step"}</button>
     </div>
     <details class="ing-summary"><summary>Ingredients for this recipe</summary>
-      <ul>${currentIngredients(c.recipeId).map((i) => `<li class="${i.leftOut ? "struck" : ""}">${escapeHtml(i.name)} · ${escapeHtml(showQty(i.qty))}${i.swappedFrom ? ` <span class="muted">(instead of ${escapeHtml(i.swappedFrom.toLowerCase())})</span>` : ""}${i.leftOut ? " (left out)" : ""}</li>`).join("")}</ul>
+      <ul>${currentIngredients(c.recipeId).map((i) => `<li class="${i.leftOut ? "struck" : ""}">${escapeHtml(niceName(i.name))} · ${escapeHtml(showQty(i.qty))}${i.swappedFrom ? ` <span class="muted">(instead of ${escapeHtml(i.swappedFrom.toLowerCase())})</span>` : ""}${i.leftOut ? " (left out)" : ""}</li>`).join("")}</ul>
     </details>`;
 };
 
@@ -1286,7 +1301,7 @@ function issueSheet() {
     return `
       <div class="question-card issue-sheet">
         <div class="q-title">Which ingredient?</div>
-        <div class="chips">${ings.map((i) => chip(i.name, false, `pickIssueIngredient('${i.key}')`)).join("")}</div>
+        <div class="chips">${ings.map((i) => chip(niceName(i.name), false, `pickIssueIngredient('${i.key}')`)).join("")}</div>
         <button class="link" onclick="closeIssue()">Cancel</button>
       </div>`;
   }
@@ -1327,7 +1342,7 @@ screens.wrapUp = () => {
     <div class="row">
       <label class="btn ${c.photoUrl ? "soft" : "ghost"}">${icon("camera")}${c.photoUrl ? "Change photo" : w.photoButton}
         <input type="file" accept="image/*" capture="environment" hidden onchange="addPhoto(this)"></label>
-      <button class="btn ${c.saved ? "soft" : "primary"}" onclick="saveToCookbook()" ${c.saved ? "disabled" : ""}>${icon("book")}${c.saved ? "Saved" : w.cookbookButton}</button>
+      <button class="btn ${c.saved ? "soft" : "primary"}" onclick="saveToCookbook()" ${c.saved ? "disabled" : ""}>${icon("book")}${c.saved ? "In cookbook" : w.cookbookButton}</button>
     </div>
     ${c.saved ? `<div class="notice ok">${w.cookbookSaved}</div>` : ""}
     <div class="feedback-box">
@@ -2027,7 +2042,7 @@ async function saveForLater() {
     log("AI", `Replaced it on home with "${recipeById(replacement.recipeId).name}" (${matchPercent(replacement.recipeId)}% match; reason: "${replacement.reason}")`);
   }
   go("home");
-  toast(`Saved "${r.name}" for later.${replacement ? " Here's a new suggestion in its place." : ""}`);
+  toast(`Added "${r.name}" to your cookbook.${replacement ? " Here's a new suggestion in its place." : ""}`);
 }
 
 /* Feedback prompts: Too hard, Too long, Don't like an ingredient, Not in the mood, Show similar */
@@ -2288,7 +2303,7 @@ screens.later = () => {
   if (BACKEND.available) {
     return `
       <div class="later-hero"><div class="icon-hero">${icon("moon")}</div><h2>${L.title}</h2>
-        <p class="muted center">Next time you open FridgeFit (from tomorrow), we'll ask how it went and what's left in your fridge.</p></div>
+        <p class="muted center">Tomorrow, we'll ask how it went and what's left in your fridge.</p></div>
       <button class="btn primary block" onclick="keepCooking()">Back to recipes</button>
       <button class="btn ghost block" onclick="openFollowUp()">Tell us how it went now</button>`;
   }
@@ -2336,7 +2351,7 @@ screens.followUp = () => {
     <div class="fu-row"><div class="fu-name">${escapeHtml(i.name)}</div>
       <div class="chips">${F.ingredientOptions.map((o) => chip(o, f.ingredients[i.id] === o, `answerIngredient('${i.id}', '${o}')`, "small")).join("")}</div></div>`).join("");
   const stillRows = items.still.map((i) => `
-    <div class="fu-row"><div class="fu-name">${escapeHtml(i.name)} <span class="qty">· ${escapeHtml(i.freshness.toLowerCase())}</span></div>
+    <div class="fu-row"><div class="fu-name">${escapeHtml(i.name)} <span class="qty">· ${escapeHtml(i.freshness.charAt(0).toLowerCase() + i.freshness.slice(1))}</span></div>
       <div class="chips">${F.stillHaveOptions.map((o) => chip(o, f.still[i.id] === o, `answerStill('${i.id}', '${o.replace(/'/g, "\\'")}')`, "small")).join("")}</div></div>`).join("");
   return `
     <h2>${F.title}</h2>
@@ -2356,12 +2371,13 @@ screens.progress = () => {
   const P = SIM.progress;
   const n = state.progress;
   const live = BACKEND.available && state.history;
+  const SINGULAR = { itemsUsedBeforeBad: "Item used before it went bad", mealsCookedAtHome: live ? "Meal cooked with FridgeFit" : "Meal cooked at home", itemsThrownOut: "Item went bad before you could use it" };
   const labels = { ...P.labels, mealsCookedAtHome: live ? "Meals cooked with FridgeFit" : P.labels.mealsCookedAtHome, itemsThrownOut: "Items that went bad before you could use them" };
   const icons = { itemsUsedBeforeBad: icon("leaf"), mealsCookedAtHome: icon("utensils"), averageRating: icon("sparkle"), itemsThrownOut: icon("trash") };
   const keys = live ? ["itemsUsedBeforeBad", "mealsCookedAtHome", "itemsThrownOut", "averageRating"] : ["itemsUsedBeforeBad", "mealsCookedAtHome", "averageRating"];
   const rows = keys.map((k) => `
     <div class="progress-tile"><span class="progress-icon">${icons[k]}</span>
-      <div><div class="progress-num">${escapeHtml(String(n[k]))}</div><div class="progress-label">${labels[k]}</div></div>${k === "itemsThrownOut" ? "" : `<span class="progress-check">${icon("check")}</span>`}</div>`).join("");
+      <div><div class="progress-num">${escapeHtml(String(n[k]))}</div><div class="progress-label">${n[k] === 1 && SINGULAR[k] ? SINGULAR[k] : labels[k]}</div></div>${k === "itemsThrownOut" ? "" : `<span class="progress-check">${icon("check")}</span>`}</div>`).join("");
   return `
     <div class="done-hero"><h1>${P.title}</h1><p class="muted">${live ? "Counted from your own meals and groceries" : P.subtitle}</p></div>
     ${rows}
@@ -2566,7 +2582,7 @@ function tabList() {
     { screen: "home", label: "Today", icon: "home", onclick: "state.screen === 'home' ? backToTonight() : go('home')" },
     { screen: "perishables", label: "Kitchen", icon: "fridge", onclick: "go('perishables')" },
     { screen: "shopping", label: (typeof shoppingOpen === "function" && shoppingOpen().length) ? `List (${shoppingOpen().length})` : "List", icon: "clipboard", onclick: "go('shopping')" },
-    { screen: "saved", label: "Saved", icon: "bookmark", onclick: "go('saved')" },
+    { screen: "saved", label: "Cookbook", icon: "book", onclick: "go('saved')" },
   ];
   if (BACKEND.signedIn && !(BACKEND.user && BACKEND.user.local) && typeof openAccount === "function") {
     tabs.push({ screen: "account", label: "Account", icon: "user", onclick: "openAccount()" });

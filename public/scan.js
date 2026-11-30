@@ -501,7 +501,7 @@ screens.scanReview = () => {
     <p class="muted">${s.items.length} perishable${s.items.length === 1 ? "" : "s"} from your ${SOURCE_LABEL[s.source]}${(s.pantry || []).length ? `, plus ${s.pantry.length} pantry item${s.pantry.length === 1 ? "" : "s"} saved without an expiry` : ""}.${askLine}</p>
     ${receiptDateNote(s)}
     ${top}
-    ${s.items.length ? `<div class="found-list">${s.items.map((i) => `<span class="found-chip">${escapeHtml(i.name)}${i.confidence !== "high" ? ` <small>${i.confidence === "low" ? "not sure" : "fairly sure"}</small>` : ""}</span>`).join("")}</div>` : ""}
+    ${s.items.length ? `<div class="found-list">${s.items.map((i) => `<span class="found-chip">${escapeHtml(i.name)}${i.confidence !== "high" ? ` <small>${i.confidence === "low" ? "please check" : "double-check"}</small>` : ""}</span>`).join("")}</div>` : ""}
     ${s.questions.map((q) => questionCard(q, marked.indexOf(q) + 1)).join("")}
     <button class="btn primary block" onclick="commitScan()">Continue to my perishables</button>
     <button class="link" onclick="${{ receipt: "snapReceipt()", photo: "snapFridge()", paste: "pasteReceipt()", forward: "openForward()", outlook: "openOutlook()" }[s.source] || "connectEmail()"}">Start this one again</button>`;
@@ -572,7 +572,8 @@ function foodIcon(name, category) {
   return hit ? hit[1] : { Produce: "🥬", Meat: "🍗", Dairy: "🧀", Other: "🍱" }[category] || "🍱";
 }
 
-const SURE = { high: "AI is sure what this is", medium: "AI is fairly sure what this is", low: "AI isn't sure what this is" };
+/* Only flag items worth a second look; a confident match just says where it came from */
+const SURE = { high: "", medium: "Double-check this one", low: "Please check what this is" };
 
 /* Turn what the AI found into inventory items. Items that match a food the recipes know
    (spinach, tomatoes, chicken, feta, yogurt, eggs) get that id, so recipes can use them. */
@@ -598,7 +599,7 @@ function scanItemsToInventory(items, source) {
       freshness: fresh.freshness,
       urgency: fresh.urgency,
       pastLife: fresh.pastLife,
-      confidence: `From your ${SOURCE_LABEL[source]} · ${SURE[it.confidence] || SURE.medium}`,
+      confidence: [`From your ${SOURCE_LABEL[source]}`, SURE[it.confidence] ?? SURE.medium].filter(Boolean).join(" · "),
       highRisk: known ? known.highRisk : category === "Meat" || category === "Dairy" || FFFood.isHighRisk(it.name),
       status: "detected",
       source,

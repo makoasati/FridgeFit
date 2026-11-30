@@ -232,7 +232,7 @@ List every purchased item. Skip totals, subtotals, tax, payment, savings, loyalt
 For perishable lines, also fill in:
 ${ITEM_RULES}
 - fridgeLifeMin and fridgeLifeMax: how many days this food usually keeps in the fridge after it's bought, as whole numbers, for example 5 and 7 for baby spinach. Count from the day of purchase, not from today, and don't adjust for the receipt date: the app does that.
-For an unclear line, fill these fields from your best guess, with low confidence. For pantry and nonfood lines, use name as written, category Other, amount empty, fridgeLifeMin and fridgeLifeMax 0, and confidence high.
+For an unclear line, fill these fields from your best guess, with low confidence. For pantry lines, name is the plain food name in sentence case without sizes or brand codes (for example "Jasmine rice" for "JASMINE RICE 2LB", "Olive oil" for "OLV OIL EV 16.9"). For nonfood lines, use name as written. For both, category Other, amount empty, fridgeLifeMin and fridgeLifeMax 0, and confidence high.
 
 Also give the store name if it is shown, and the purchase date as YYYY-MM-DD if it is shown. Otherwise leave them empty. If this isn't a grocery receipt or order, or you can't read it, return no lines and say why in problem. Otherwise leave problem empty. Answer by calling the report_receipt tool.
 

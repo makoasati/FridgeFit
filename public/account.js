@@ -284,7 +284,7 @@ screens.account = () => {
     ${state.setupDone ? "" : `<button class="btn ghost block" onclick="go(state.accountBack || 'home')">Back</button>`}
 
     <h3 class="section-label">Delete your account</h3>
-    <p class="small-text muted">Deletes your groceries, quiz answers, saved recipes, meals and history, and disconnects Gmail. This can't be undone.</p>
+    <p class="small-text muted">Deletes your groceries, taste preferences, cookbook, meals and history, and disconnects Gmail. This can't be undone.</p>
     ${ACCOUNT.confirmDelete ? `
       <label class="field-label" for="deleteConfirm">Type <b>delete</b> to confirm</label>
       <input id="deleteConfirm" autocomplete="off" placeholder="delete">
