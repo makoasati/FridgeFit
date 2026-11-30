@@ -157,6 +157,7 @@ Some things will look like food but you won't be able to tell what they are, for
 - guesses: up to 3 likely answers, most likely first.
 - x and y: the center of the thing in the photo, as a percentage of the image width and height (0 is the left or top edge, 100 is the right or bottom edge).
 Don't put things in unclear that you already listed as items, and don't list drinks or shelf-stable food there either.
+Only ask about things that, if they are food, could go bad within about a week: wrapped meat or fish, leftovers in containers, unlabeled dairy, produce in bags. Leave out jars, bottles and tubes that look like condiments, sauces, dressings, jams, pickles or drinks: they keep for weeks, so they aren't worth a question. Put at most 3 things in unclear, the ones that would spoil fastest first. Every question is work for the person, so ask only what matters.
 
 Only if the photo has no food in it at all, or is too dark or blurry to read, return no items and say what is wrong in photoProblem. If you listed any item, leave photoProblem empty. Never put "this looks like a store" or "this isn't a fridge" in photoProblem. Answer by calling the report_photo_items tool.
 

@@ -228,7 +228,8 @@ async function readScan() {
     } else {
       if (data.photoProblem && !data.items.length) throw new Error(`We couldn't read this photo: ${data.photoProblem} Try another one with good light.`);
       s.items = data.items;
-      s.questions = data.unclear.map((u, n) => newQuestion(`p${n}`, u.description, u.guesses, { x: u.x, y: u.y }));
+      // At most 3 questions per photo, fastest-spoiling first (the AI orders them): every question is work for the person
+      s.questions = data.unclear.slice(0, MAX_PHOTO_QUESTIONS).map((u, n) => newQuestion(`p${n}`, u.description, u.guesses, { x: u.x, y: u.y }));
       addCloseUps(s);
       log("AI", `Photo (${data.model}): found ${data.items.length} item(s): ${data.items.map((i) => `${i.name} (${i.confidence})`).join(", ") || "none"}; ${data.unclear.length} marked "?": ${data.unclear.map((u) => u.description).join("; ") || "none"}`);
     }
@@ -344,6 +345,7 @@ const findQuestion = (id) => state.scan && state.scan.questions.find((q) => q.id
    the center as x/y percentages). Shown next to the question and on the item in the Kitchen, so people
    don't have to scroll back up to the photo. Saved with the item (a ~5 KB JPEG), the full photo is not. */
 const CLOSE_UP_PX = 160;
+const MAX_PHOTO_QUESTIONS = 3;
 function cropCloseUp(img, x, y) {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
   const w = img.naturalWidth, h = img.naturalHeight;
