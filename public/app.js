@@ -170,7 +170,7 @@ const AI = {
       const uses = r.ingredients.map((i) => inventoryItem(i.invId)).filter(Boolean);
       let s = uses.reduce((sum, item) => sum + urgencyScore[item.urgency], 0) + r.predictedRating;
       if (likesCuisine(r.cuisine)) s += 1.5;                              // cuisines they like
-      SIM.exampleRecipes.filter((e) => e.cuisine === r.cuisine).forEach((e) => {
+      tasteDishes().filter((e) => e.cuisine === r.cuisine).forEach((e) => {
         if (state.tasteAnswers[e.id] === "yes") s += 0.5;                 // Yes / No on example recipes
         if (state.tasteAnswers[e.id] === "no") s -= 0.5;
       });
@@ -719,9 +719,34 @@ screens.quizPrefs = () => {
 };
 
 /* ---- Step 1c: Yes / No on 8 example recipes ---- */
-/* Only examples the person can eat: an egg allergy hides Shakshuka, gluten-free hides the pasta and wraps.
-   Dislikes don't hide anything (they're a preference, and most dishes work without the disliked food). */
+/* The dishes come from the real catalog, picked for the answers on the previous page: mostly the cuisines
+   they chose, nothing with their allergies, diets or dislikes (/api/recipes/taste). They're kept in prefs
+   (tasteDishes) so the answers still mean something after a reload. Offline or simulated: 8 built-in dishes. */
+const tasteDishes = () => (state.prefs.tasteDishes && state.prefs.tasteDishes.length ? state.prefs.tasteDishes : SIM.exampleRecipes);
+const prefsKey = () => JSON.stringify([state.prefs.cuisines, state.prefs.dislikes, state.prefs.allergies, state.prefs.diets]);
+async function loadTasteDishes() {
+  if (!BACKEND.available || state.tasteLoading) return;
+  if (state.prefs.tasteDishes && state.prefs.tasteDishesFor === prefsKey()) return;
+  state.tasteLoading = true;
+  try {
+    const data = await recipeRequest("/api/recipes/taste", {});
+    const dishes = (data.results || []).map((e) => data.recipes[e.recipeId]).filter(Boolean)
+      .map((r) => ({ id: r.id, name: r.name, cuisine: r.cuisine, image: r.image, emoji: r.emoji, bg: r.bg }));
+    if (dishes.length >= 4) {
+      const keep = new Set(dishes.map((d) => d.id));
+      for (const id of Object.keys(state.tasteAnswers)) if (!keep.has(id)) delete state.tasteAnswers[id];   // old dishes
+      Object.assign(state.prefs, { tasteDishes: dishes, tasteDishesFor: prefsKey() });
+      log("Setup", `Example dishes picked for your answers: ${dishes.map((d) => `${d.name} (${d.cuisine})`).join(", ")}`);
+    }
+  } catch (error) {
+    log("Setup", `Couldn't load tailored example dishes, showing the standard ones (${error.message})`);
+  }
+  if (state.prefs.tasteDishesFor !== prefsKey()) Object.assign(state.prefs, { tasteDishes: null, tasteDishesFor: prefsKey() });   // fall back, don't retry in a loop
+  state.tasteLoading = false;
+  render();
+}
 function tasteExamples() {
+  if (state.prefs.tasteDishes && state.prefs.tasteDishes.length) return state.prefs.tasteDishes;   // already tailored on the server
   const p = state.prefs;
   const allergies = (p.allergies || []).filter((a) => !/^No allergies$/i.test(a));
   return SIM.exampleRecipes.filter((r) => {
@@ -731,6 +756,10 @@ function tasteExamples() {
   });
 }
 screens.quizTaste = () => {
+  if (BACKEND.available && state.prefs.tasteDishesFor !== prefsKey()) {
+    loadTasteDishes();
+    return `${setupProgress(2)}<h2>Would you make these?</h2><p class="muted">Picking dishes that fit what you told us...</p><div class="spinner center-spinner"></div>`;
+  }
   const examples = tasteExamples();
   const tiles = examples.map((r) => {
     const a = state.tasteAnswers[r.id];
@@ -748,7 +777,7 @@ screens.quizTaste = () => {
   return `
     ${setupProgress(2)}
     <h2>Would you make these?</h2>
-    <p class="muted">Tap Yes or No so day-one suggestions fit your taste.</p>
+    <p class="muted">Picked from the cuisines you chose, without anything you said you can't or won't eat. Tap Yes or No so day-one suggestions fit your taste.</p>
     ${expectationCard("learn")}
     <div class="taste-grid">${tiles}</div>
     <p class="muted center">${examples.filter((r) => state.tasteAnswers[r.id]).length} of ${examples.length} answered</p>
@@ -779,15 +808,15 @@ screens.addGroceries = () => {
   <h2>Add your groceries</h2>
   <p class="muted">${count
     ? "Add from as many places as you like. Each one fills in what the others missed."
-    : `We estimate how long your perishables (produce, meat, dairy) stay good. ${SIM.pantryNote}`}</p>
+    : `Use a receipt or a photo of your fridge, whichever is easier. Either one works on its own, and you can add both. ${SIM.pantryNote}`}</p>
   ${photoSummary()}
   ${sourceCard({ key: "receipt", keys: ["receipt", "paste"], icon: "receipt", onclick: "snapReceipt()",
     title: { first: "Add a receipt", again: "Add another receipt" },
-    hint: real ? "A photo of a paper receipt, a screenshot of an order email or app, or paste the text. AI reads every line." : "Fastest way to start. Uses a sample receipt in this prototype.",
-    badge: count ? null : { cls: "", text: "Recommended" } })}
+    hint: real ? "A photo of a paper receipt, a screenshot of an order email or app, or paste the text. Gives us the exact purchase date." : "Fastest way to start. Uses a sample receipt in this prototype.",
+    badge: null })}
   ${sourceCard({ key: "photo", icon: "camera", onclick: "snapFridge()",
     title: { first: "Snap your fridge or pantry", again: "Add another photo" },
-    hint: real ? "Catches food that isn't on a receipt. AI asks about anything it can't tell." : "Optional extra, not required.",
+    hint: real ? "No receipt needed. Snap the shelves (and drawers or door if you like). AI lists what it sees and asks about anything it can't tell." : "Optional extra, not required.",
     badge: real ? null : { cls: "light", text: "Optional" } })}
   ${typeof emailSourceCards === "function" ? emailSourceCards(real) : ""}
   ${!real || GMAIL.allowed ? sourceCard({ key: "email", icon: "mail", onclick: "connectEmail()",
@@ -1822,15 +1851,15 @@ function finishPrefs() {
 
 function answerTaste(id, answer) {
   state.tasteAnswers[id] = answer;
-  const r = SIM.exampleRecipes.find((x) => x.id === id);
+  const r = tasteDishes().find((x) => x.id === id) || { name: id, cuisine: "" };
   log("Setup", `Example recipe "${r.name}" (${r.cuisine}): ${answer === "yes" ? "Yes" : "No"}`);
   render();
 }
 
 function finishTaste() {
-  const yes = SIM.exampleRecipes.filter((r) => state.tasteAnswers[r.id] === "yes").map((r) => r.name);
-  const no = SIM.exampleRecipes.filter((r) => state.tasteAnswers[r.id] === "no").map((r) => r.name);
-  log("Setup", `Taste check done: ${yes.length} Yes, ${no.length} No, ${SIM.exampleRecipes.length - yes.length - no.length} skipped`);
+  const yes = tasteDishes().filter((r) => state.tasteAnswers[r.id] === "yes").map((r) => r.name);
+  const no = tasteDishes().filter((r) => state.tasteAnswers[r.id] === "no").map((r) => r.name);
+  log("Setup", `Taste check done: ${yes.length} Yes, ${no.length} No, ${tasteDishes().length - yes.length - no.length} skipped`);
   if (state.setupDone) return backHomeFresh("Updated tastes and allergies");   // editing later: straight back with new picks
   go("addGroceries");
 }
@@ -1973,7 +2002,7 @@ function rankContext(extraExclude = []) {
     inventory: state.inventory.filter((i) => inventoryItem(i.id))
       .map((i) => ({ id: i.id, name: i.name, canonical: i.canonical || null, urgency: i.urgency, highRisk: !!i.highRisk })),
     prefs: { cuisines: p.cuisines, dislikes: p.dislikes, allergies: p.allergies, diets: p.diets || [], skill: p.skill, time: p.time },
-    tasteAnswers: SIM.exampleRecipes.filter((r) => state.tasteAnswers[r.id])
+    tasteAnswers: tasteDishes().filter((r) => state.tasteAnswers[r.id])
       .map((r) => ({ dish: r.name, cuisine: r.cuisine, answer: state.tasteAnswers[r.id] })),
     minutesTonight: minutesTonight(),
     meal: mealMoment().key,                  // breakfast, lunch, afternoon, dinner or late: picks suit the time of day

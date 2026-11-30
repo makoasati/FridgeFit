@@ -170,3 +170,21 @@ test("grouped cuisine picks match the catalog's country names", async () => {
   assert.equal(likes("Asian", "Chinese"), true, "older saved picks still work");
   assert.equal(likes("Peruvian", "Peruvian"), true, "typed-in cuisines match by name");
 });
+
+import { tasteExamples } from "../lib/rank.js";
+test("taste examples: picked cuisines first, never allergens, plus something different", () => {
+  const mk = (id, cuisine, ings, category = "Chicken") => ({ id, name: id, cuisine, category, image_url: "https://img/" + id, ingredients: ings.map((n) => ({ name: n })), steps: ["a"] });
+  const catalog = [
+    mk("tacos", "Mexican", ["chicken", "tortillas"]), mk("enchiladas", "Mexican", ["chicken", "cheese"]),
+    mk("pad thai", "Thai", ["noodles", "peanuts", "egg"]), mk("green curry", "Thai", ["chicken", "coconut milk"]),
+    mk("lasagne", "Italian", ["beef", "pasta"]), mk("risotto", "Italian", ["rice", "mushroom"]),
+    mk("burger", "American", ["beef", "buns"]), mk("cake", "American", ["flour"], "Dessert"),
+  ];
+  const out = tasteExamples(catalog, { prefs: { cuisines: ["Mexican", "Thai"], allergies: ["Peanuts"] } }, 4);
+  const names = out.results.map((r) => r.recipeId);
+  assert.equal(names.length, 4);
+  assert.ok(!names.includes("pad thai"), "peanut allergy");
+  assert.ok(!names.includes("cake"), "main dishes only");
+  assert.deepEqual(out.results.slice(0, 2).map((r) => out.recipes[r.recipeId].cuisine).sort(), ["Mexican", "Thai"], "spread across picked cuisines");
+  assert.ok(names.filter((n) => ["tacos", "enchiladas", "green curry"].includes(n)).length === 2, "2 from picked cuisines, 2 others");
+});
