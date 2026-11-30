@@ -419,8 +419,9 @@ function lowerFirst(text) {
 /* Until the user has rated a meal, the rating is a rough early guess (rounded to half a star),
    so the app doesn't sound more certain on day one than it is. */
 function ratingLine(r) {
-  if (r.predictedRating == null) return "";        // catalog recipes have no rating until people rate them
-  if (!state.progress) {
+  if (r.predictedRating == null) return "";
+  // Early estimate: from setup answers only (no ratings yet). It sharpens as people rate what they cook.
+  if (r.ratingIsEarly || !state.progress) {
     return `Early estimate <b>${(Math.round(r.predictedRating * 2) / 2).toFixed(1)} / 5</b>`;
   }
   return `Predicted for you <b>${r.predictedRating.toFixed(1)} / 5</b>`;

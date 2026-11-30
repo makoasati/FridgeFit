@@ -21,7 +21,7 @@ import {
   listSenders, addSender, removeSender, senderMap, verifySender, seenMessageIds, markSeen, getSetting, setSetting, learningMetrics, saveShopping,
 } from "./lib/user-data.js";
 import * as rank from "./lib/rank.js";
-import { learnedForAI, predictRating, globalStats } from "./lib/learn.js";
+import { learnedForAI, predictRating, earlyRating, globalStats } from "./lib/learn.js";
 import {
   gmailMessageText, gmailHeader, fromIsAuthentic, ownerOf, senderCodeIn, gmailForwardingConfirmation, addressesIn, newSenderCode,
   outlookAuthorizeUrl, OUTLOOK_TOKEN_URL, OUTLOOK_SCOPES, pickOutlookReceipts, outlookMessageText,
@@ -232,8 +232,14 @@ async function loadGlobalStats() {
 }
 
 // Rating guesses on cards (half everyone's rating for the recipe, half this person's for the cuisine)
+// Before there are any ratings, an early estimate from the setup answers (cuisines picked, Yes / No on examples).
 function withPredictions(payload, ctx) {
-  for (const r of Object.values(payload.recipes || {})) r.predictedRating = predictRating(r, ctx.learned, ctx.global);
+  const covers = (pick, cuisine) => globalThis.FFFood?.cuisineCovers(pick, cuisine) || pick === cuisine;
+  for (const r of Object.values(payload.recipes || {})) {
+    r.predictedRating = predictRating(r, ctx.learned, ctx.global);
+    r.ratingIsEarly = r.predictedRating == null;
+    if (r.ratingIsEarly) r.predictedRating = earlyRating(r, ctx.prefs, ctx.tasteAnswers, covers);
+  }
   return payload;
 }
 
