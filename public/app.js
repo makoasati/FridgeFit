@@ -2241,7 +2241,7 @@ function reportIssue(type) {
   }
   c.lastIssueLeftOut = !!(sub.leftOut || sub.name === "Leave it out");
   log("AI", `Adapted recipe: ${message} Remaining steps updated.`);
-  c.notice = `${escapeHtml(message)} Remaining steps are updated.`;
+  c.notice = /steps are updated/i.test(message) ? escapeHtml(message) : `${escapeHtml(message)} Remaining steps are updated.`;
   c.issueOpen = false;
   c.issueKey = null;
   render();

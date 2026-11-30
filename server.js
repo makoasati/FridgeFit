@@ -473,7 +473,10 @@ async function handleImageStep(req, res, { step, prefix, run, toResponse }) {
 
   const started = Date.now();
   try {
-    const result = await run({ mediaType: body.mediaType, data: body.data }, config, body.today);
+    const g = body.grid;
+    const grid = g && IMAGE_TYPES[g.mediaType] && typeof g.data === "string" && g.data.length && Number.isInteger(g.cols) && Number.isInteger(g.rows)
+      && g.cols > 0 && g.cols <= 26 && g.rows > 0 && g.rows <= 26 ? { mediaType: g.mediaType, data: g.data, cols: g.cols, rows: g.rows } : null;
+    const result = await run({ mediaType: body.mediaType, data: body.data, ...(grid ? { grid } : {}) }, config, body.today);
     const payload = toResponse(result);
     writeLog({
       type: "ai_request", step, provider: config.provider, model: result.model,

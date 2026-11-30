@@ -244,7 +244,8 @@ async function readScan() {
   Object.assign(s, { stage: "reading", error: "" });
   render();
   try {
-    const res = await apiFetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...s.image, today: localDate() }) });
+    const grid = s.source === "photo" ? await gridCopy(s.dataUrl).catch(() => null) : null;
+    const res = await apiFetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...s.image, ...(grid ? { grid } : {}), today: localDate() }) });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     if (s.source === "receipt") {
@@ -374,8 +375,41 @@ const findQuestion = (id) => state.scan && state.scan.questions.find((q) => q.id
    scrolling back up. The AI's spot is approximate, so the crop is wide enough to show the shelf around
    it. Kept on the item once the person says what it is (a ~6 KB JPEG); the full photo is never saved. */
 const CLOSE_UP_PX = 220;
+
+/* A copy of the fridge photo with a labeled grid (A1, B1... ) for the AI to say where each thing is.
+   Models name a labeled cell much more reliably than they guess x/y coordinates. */
+function gridCopy(dataUrl) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onerror = reject;
+    img.onload = () => {
+      const w = img.naturalWidth, h = img.naturalHeight;
+      const cols = w >= h ? 8 : 6, rows = Math.max(4, Math.round((cols * h) / w));
+      const canvas = document.createElement("canvas");
+      canvas.width = w; canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0);
+      const cw = w / cols, ch = h / rows;
+      ctx.lineWidth = Math.max(1.5, w / 600);
+      for (let i = 1; i < cols; i++) { ctx.strokeStyle = "rgba(0,0,0,.55)"; ctx.beginPath(); ctx.moveTo(i * cw, 0); ctx.lineTo(i * cw, h); ctx.stroke(); }
+      for (let j = 1; j < rows; j++) { ctx.strokeStyle = "rgba(0,0,0,.55)"; ctx.beginPath(); ctx.moveTo(0, j * ch); ctx.lineTo(w, j * ch); ctx.stroke(); }
+      const size = Math.round(Math.min(cw, ch) * 0.16);
+      ctx.font = `bold ${size}px sans-serif`;
+      ctx.textBaseline = "top";
+      for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
+        const label = String.fromCharCode(65 + i) + (j + 1);
+        const tw = ctx.measureText(label).width;
+        ctx.fillStyle = "rgba(0,0,0,.7)"; ctx.fillRect(i * cw + 2, j * ch + 2, tw + size * 0.5, size * 1.2);
+        ctx.fillStyle = "#fff"; ctx.fillText(label, i * cw + 2 + size * 0.25, j * ch + 2 + size * 0.1);
+      }
+      const url = canvas.toDataURL("image/jpeg", 0.85);
+      resolve({ mediaType: "image/jpeg", data: url.split(",")[1], cols, rows });
+    };
+    img.src = dataUrl;
+  });
+}
 const MAX_PHOTO_QUESTIONS = 3;
-function cropCloseUp(img, x, y) {
+function cropCloseUp(img, x, y, pin = true) {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
   const w = img.naturalWidth, h = img.naturalHeight;
   const side = Math.round(Math.min(w, h) * 0.38);
@@ -385,6 +419,7 @@ function cropCloseUp(img, x, y) {
   canvas.width = canvas.height = CLOSE_UP_PX;
   const ctx = canvas.getContext("2d");
   ctx.drawImage(img, cx, cy, side, side, 0, 0, CLOSE_UP_PX, CLOSE_UP_PX);
+  if (!pin) return canvas.toDataURL("image/jpeg", 0.8);
   // The ? pin, where it sits on the big photo
   const px = (((x / 100) * w - cx) / side) * CLOSE_UP_PX, py = (((y / 100) * h - cy) / side) * CLOSE_UP_PX;
   ctx.beginPath(); ctx.arc(px, py, 15, 0, Math.PI * 2);
@@ -396,8 +431,11 @@ function addCloseUps(s) {
   if (!s.dataUrl) return;
   const img = new Image();
   img.onload = () => {
-    for (const thing of s.questions) {
-      try { thing.thumb = cropCloseUp(img, thing.x, thing.y) || undefined; } catch {}
+    for (const q of s.questions) {
+      try { q.thumb = cropCloseUp(img, q.x, q.y) || undefined; } catch {}
+    }
+    for (const it of s.items) {                 // identified items: the same view, without the ? pin
+      try { it.thumb = cropCloseUp(img, it.x, it.y, false) || undefined; } catch {}
     }
     if (state.scan === s) render();
   };
@@ -670,6 +708,7 @@ function scanItemsToInventory(items, source) {
       highRisk: known ? known.highRisk : category === "Meat" || category === "Dairy" || FFFood.isHighRisk(it.name),
       status: "detected",
       source,
+      ...(isCloseUp(it.thumb) ? { thumb: it.thumb } : {}),
     };
   });
 }
