@@ -1294,6 +1294,20 @@ screens.cook = () => {
     </details>`;
 };
 
+/* Is this ingredient used in this step? Templated steps name it as {key}; catalog steps by its words
+   ("2 cloves garlic, minced" is in "Fry the garlic"). Plurals and the original name before a swap count too. */
+function inStep(ing, template) {
+  const text = String(template || "").toLowerCase();
+  if (text.includes(`{${ing.key}}`)) return true;
+  const stem = (w) => w.replace(/(es|s)$/, "");
+  const words = text.split(/[^a-z]+/).filter(Boolean).map(stem);
+  return [ing.name, ing.swappedFrom, ing.canonical].filter(Boolean).some((n) => {
+    const parts = String(n).toLowerCase().split(/[^a-z]+/).filter((w) => w.length > 2).map(stem);
+    const last = parts[parts.length - 1];       // "plain greek yogurt" → "yogurt"; "green chilli" → "chilli"
+    return last && words.includes(last);
+  });
+}
+
 /* Fill {placeholders} in a step with the current ingredient names; highlight anything changed */
 function stepText(recipeId, template) {
   const ings = currentIngredients(recipeId);
@@ -1324,12 +1338,18 @@ function stepText(recipeId, template) {
 
 function issueSheet() {
   const c = state.cook;
-  const ings = currentIngredients(c.recipeId).filter((i) => !i.leftOut && !i.pantry && (!i.invId || inventoryItem(i.invId) || i.key === c.issueKey));
+  // Every ingredient still in the recipe, pantry staples included (they're only assumed on hand)
+  const ings = currentIngredients(c.recipeId).filter((i) => !i.leftOut && (i.pantry || !i.invId || inventoryItem(i.invId) || i.key === c.issueKey));
   if (!c.issueKey) {
+    // This step's ingredients first; "Something else" opens the whole list
+    const here = ings.filter((i) => inStep(i, recipeById(c.recipeId).steps[c.step]));
+    const list = c.issueAll || !here.length ? ings : here;
     return `
       <div class="question-card issue-sheet">
         <div class="q-title">Which ingredient?</div>
-        <div class="chips">${ings.map((i) => chip(niceName(i.name), false, `pickIssueIngredient('${i.key}')`)).join("")}</div>
+        ${list === here ? `<p class="small-text muted">In this step:</p>` : ""}
+        <div class="chips">${list.map((i) => chip(niceName(i.name), false, `pickIssueIngredient('${i.key}')`)).join("")}</div>
+        ${list === here && here.length < ings.length ? `<button class="link" onclick="state.cook.issueAll = true; render()">Something else in the recipe</button>` : ""}
         <button class="link" onclick="closeIssue()">Cancel</button>
       </div>`;
   }
@@ -2166,6 +2186,7 @@ function cookBack() {
 function openIssue() {
   state.cook.issueOpen = true;
   state.cook.issueKey = null;
+  state.cook.issueAll = false;
   log("Cooking", `Tapped "Ingredient issue?" on step ${state.cook.step + 1}`);
   render();
 }
