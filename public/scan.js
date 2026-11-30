@@ -151,6 +151,32 @@ function photoButtons(primary) {
     </label>`;
 }
 
+/* Demo visitors (no sign-in) can use our sample receipt or fridge photo instead of their own.
+   The real AI still reads it. The sample receipt counts as bought yesterday, so nothing shows as expired. */
+const isDemoUser = () => !!(BACKEND.user && BACKEND.user.demo);
+const SAMPLE = { receipt: { file: "/samples/receipt.png", label: "Use our sample receipt" }, photo: { file: "/samples/fridge.png", label: "Use our sample fridge photo" } };
+function sampleButton(source) {
+  const sample = SAMPLE[source];
+  return sample ? `<div class="notice">Demo: no receipt or fridge handy? Use ours. The AI reads it for real.</div>
+    <button class="btn primary block" onclick="useSample('${source}')">${icon("sparkle")}${sample.label}</button>` : "";
+}
+async function useSample(source) {
+  try {
+    const blob = await (await fetch(SAMPLE[source].file)).blob();
+    const file = new File([blob], SAMPLE[source].file.split("/").pop(), { type: blob.type || "image/png" });
+    state.scan.sample = true;
+    await pickScanPhoto({ files: [file] });
+    log("Setup", `Demo: loaded the sample ${SOURCE_LABEL[source]}`);
+  } catch (error) {
+    Object.assign(state.scan, { error: "Couldn't load the sample. Please try again." });
+    render();
+  }
+}
+function yesterday() {
+  const d = new Date(Date.now() - 864e5);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 async function pickScanPhoto(input) {
   const file = input.files && input.files[0];
   if (!file) return;
@@ -175,7 +201,8 @@ function photoScreen({ title, intro, notes, tips, findLabel, readingText, altLin
     ${s.dataUrl ? `<div class="photo-preview ${s.stage === "reading" ? "reading" : ""}"><img src="${s.dataUrl}" alt="Your photo">
       ${s.stage === "reading" ? `<div class="scan-overlay"><div class="spinner"></div>${readingText}</div>` : ""}</div>` : ""}
     ${s.error ? `<div class="notice warn">${escapeHtml(s.error)}</div>` : ""}
-    ${s.stage === "pick" ? photoButtons(true) : ""}
+    ${s.stage === "pick" && isDemoUser() ? sampleButton(s.source) : ""}
+    ${s.stage === "pick" ? photoButtons(!isDemoUser()) : ""}
     ${s.stage === "preview" ? `<button class="btn primary block" onclick="readScan()">${findLabel}</button>${photoButtons(false)}` : ""}
     ${s.stage !== "reading" ? altLink : ""}`;
 }
@@ -223,6 +250,7 @@ async function readScan() {
     if (s.source === "receipt") {
       if (data.problem && !data.lines.length) throw new Error(`We couldn't read this receipt: ${data.problem}`);
       s.receipt = { store: data.store, date: data.date, lines: data.lines };
+      if (s.sample) data.date = s.receipt.date = yesterday();   // the demo receipt was bought "yesterday"
       addReceiptLines(s, data.lines, data.store ? `on your ${data.store} receipt` : "on your receipt", data.date);
       log("AI", `Receipt (${data.model}): ${data.store || "store unknown"}, ${data.lines.length} lines: ${summarizeLines(data.lines)}`);
     } else {

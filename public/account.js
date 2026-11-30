@@ -141,6 +141,11 @@ screens.signIn = () => {
       <div class="welcome-hero"></div>
       <h1>Cook what you have, before it goes bad.</h1>
       <p class="lead">Recipe suggestions built from your groceries, ranked by what needs using first. Sign in so your groceries, tastes and meals are saved.</p>
+      <div class="demo-card">
+        <b>Just looking?</b>
+        <span>Try the full app with no sign-in. A sample receipt and fridge photo are included.</span>
+        <button class="btn primary block" onclick="startDemo()" ${ACCOUNT.demoBusy ? "disabled" : ""}>${ACCOUNT.demoBusy ? "Starting the demo..." : "Try the demo"}</button>
+      </div>
       <a class="btn google block" href="/auth/signin/google">
         <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.7 13.3l7.9 6.1C12.5 13.6 17.8 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 6.9l7.4 5.7c4.3-4 6.9-9.9 6.9-17.1z"/><path fill="#FBBC05" d="M10.6 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.1C1 16.6 0 20.2 0 24s1 7.4 2.7 10.7l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.4-5.7c-2.1 1.4-4.8 2.2-8.5 2.2-6.2 0-11.5-4.1-13.4-9.9l-7.9 6.1C6.6 42.6 14.6 48 24 48z"/></svg>
         Continue with Google
@@ -156,6 +161,22 @@ screens.signIn = () => {
       <p class="small-text muted center legal-links">By continuing you agree to the <a href="/terms.html">Terms</a> and <a href="/privacy.html">Privacy policy</a>.</p>
     </div>`;
 };
+
+async function startDemo() {
+  ACCOUNT.demoBusy = true;
+  ACCOUNT.signIn.error = "";
+  render();
+  try {
+    const res = await fetch("/auth/demo", { method: "POST", credentials: "same-origin" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || "Couldn't start the demo. Please try again.");
+    location.reload();
+  } catch (error) {
+    ACCOUNT.demoBusy = false;
+    ACCOUNT.signIn.error = error.message;
+    render();
+  }
+}
 
 async function sendSignInEmail() {
   const input = document.getElementById("signInEmail");
@@ -266,11 +287,13 @@ async function openAccount() {
 
 screens.account = () => {
   const u = ACCOUNT.usage;
-  const email = BACKEND.user ? BACKEND.user.email : "";
+  const demo = !!(BACKEND.user && BACKEND.user.demo);
+  const email = demo ? "Demo visitor" : BACKEND.user ? BACKEND.user.email : "";
   return `
     <h2>Account</h2>
     <div class="card account-card">
       <div class="row-between"><span class="muted">Signed in as</span><b>${escapeHtml(email)}</b></div>
+      ${demo ? `<p class="small-text muted">This is a demo account. Sign out and tap Try the demo again to start over from the beginning.</p>` : ""}
       ${u ? `<div class="row-between"><span class="muted">AI requests today</span><b>${Math.min(u.today, u.limit)} of ${u.limit}</b></div>` : ""}
     </div>
     <div class="menu-list">

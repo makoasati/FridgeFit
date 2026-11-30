@@ -5,5 +5,7 @@
   "effort": "low",
   "maxTokens": 16000,
   "fallbacks": "default",
-  "aiDailyLimit": 40
+  "aiDailyLimit": 40,
+  "demoDailyLimit": 30,
+  "demoAiDailyLimit": 15
 }
