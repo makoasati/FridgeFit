@@ -228,7 +228,9 @@ async function readScan() {
     } else {
       if (data.photoProblem && !data.items.length) throw new Error(`We couldn't read this photo: ${data.photoProblem} Try another one with good light.`);
       s.items = data.items;
-      s.questions = data.unclear.map((u, n) => newQuestion(`p${n}`, u.description, u.guesses, { x: u.x, y: u.y }));
+      // At most 3 questions per photo, fastest-spoiling first (the AI orders them): every question is work for the person
+      s.questions = data.unclear.slice(0, MAX_PHOTO_QUESTIONS).map((u, n) => newQuestion(`p${n}`, u.description, u.guesses, { x: u.x, y: u.y }));
+      addCloseUps(s);
       log("AI", `Photo (${data.model}): found ${data.items.length} item(s): ${data.items.map((i) => `${i.name} (${i.confidence})`).join(", ") || "none"}; ${data.unclear.length} marked "?": ${data.unclear.map((u) => u.description).join("; ") || "none"}`);
     }
     s.stage = "review";
@@ -339,18 +341,48 @@ function newQuestion(id, detail, guesses, extra = {}) {
 
 const findQuestion = (id) => state.scan && state.scan.questions.find((q) => q.id === id);
 
+/* Close-ups: a small square cut from the fridge photo around each item and each "?" (the AI gives
+   the center as x/y percentages). Shown next to the question and on the item in the Kitchen, so people
+   don't have to scroll back up to the photo. Saved with the item (a ~5 KB JPEG), the full photo is not. */
+const CLOSE_UP_PX = 160;
+const MAX_PHOTO_QUESTIONS = 3;
+function cropCloseUp(img, x, y) {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  const w = img.naturalWidth, h = img.naturalHeight;
+  const side = Math.round(Math.min(w, h) * 0.2);
+  const cx = Math.min(Math.max((x / 100) * w - side / 2, 0), w - side);
+  const cy = Math.min(Math.max((y / 100) * h - side / 2, 0), h - side);
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = CLOSE_UP_PX;
+  canvas.getContext("2d").drawImage(img, cx, cy, side, side, 0, 0, CLOSE_UP_PX, CLOSE_UP_PX);
+  return canvas.toDataURL("image/jpeg", 0.8);
+}
+function addCloseUps(s) {
+  if (!s.dataUrl) return;
+  const img = new Image();
+  img.onload = () => {
+    for (const thing of [...s.items, ...s.questions]) {
+      try { thing.thumb = cropCloseUp(img, thing.x, thing.y) || undefined; } catch {}
+    }
+    if (state.scan === s) render();
+  };
+  img.src = s.dataUrl;
+}
+const isCloseUp = (t) => typeof t === "string" && t.startsWith("data:image/jpeg;base64,");
+const closeUpImg = (t, cls = "close-up") => (isCloseUp(t) ? `<img class="${cls}" src="${t}" alt="Close-up from your photo">` : "");
+
 function questionCard(q, number) {
   const badge = number ? `<span class="q-badge">? ${number}</span>` : "";
   if (q.status === "answered") {
-    return `<div class="q-done">${number ? `<span class="q-badge done">${icon("check", "sm")} ${number}</span>` : icon("check", "sm")} ${escapeHtml(q.detail)}: <b>${escapeHtml(q.answer)}</b>, ${ADD_WHEN[q.when].label.toLowerCase()} <button class="link" onclick="reopenQuestion('${q.id}')">Change</button></div>`;
+    return `<div class="q-done">${number ? `<span class="q-badge done">${icon("check", "sm")} ${number}</span>` : icon("check", "sm")} ${closeUpImg(q.thumb, "close-up mini")}${escapeHtml(q.detail)}: <b>${escapeHtml(q.answer)}</b>, ${ADD_WHEN[q.when].label.toLowerCase()} <button class="link" onclick="reopenQuestion('${q.id}')">Change</button></div>`;
   }
   if (q.status === "skipped") {
-    return `<div class="q-done muted">${number ? `<span class="q-badge done">${number}</span>` : ""} ${escapeHtml(q.detail)}: skipped <button class="link" onclick="reopenQuestion('${q.id}')">Change</button></div>`;
+    return `<div class="q-done muted">${number ? `<span class="q-badge done">${number}</span>` : ""} ${closeUpImg(q.thumb, "close-up mini")}${escapeHtml(q.detail)}: skipped <button class="link" onclick="reopenQuestion('${q.id}')">Change</button></div>`;
   }
   return `
     <div class="question-card ask" id="q-${q.id}">
       <div class="q-title">${badge} What is this?</div>
-      <p class="q-text">${escapeHtml(q.detail)}</p>
+      <div class="q-head">${closeUpImg(q.thumb)}<p class="q-text">${escapeHtml(q.detail)}</p></div>
       ${q.guesses.length ? `<div class="chips">${q.guesses.map((g, i) => chip(g, q.draft === g, `pickGuess('${q.id}', ${i})`)).join("")}</div>` : ""}
       <div class="answer-row">
         <input id="qa-${q.id}" value="${escapeHtml(q.draft)}" placeholder="Type or say what it is" oninput="draftAnswer('${q.id}', this.value)">
@@ -501,7 +533,7 @@ screens.scanReview = () => {
     <p class="muted">${s.items.length} perishable${s.items.length === 1 ? "" : "s"} from your ${SOURCE_LABEL[s.source]}${(s.pantry || []).length ? `, plus ${s.pantry.length} pantry item${s.pantry.length === 1 ? "" : "s"} saved without an expiry` : ""}.${askLine}</p>
     ${receiptDateNote(s)}
     ${top}
-    ${s.items.length ? `<div class="found-list">${s.items.map((i) => `<span class="found-chip">${escapeHtml(i.name)}${i.confidence !== "high" ? ` <small>${i.confidence === "low" ? "not sure" : "fairly sure"}</small>` : ""}</span>`).join("")}</div>` : ""}
+    ${s.items.length ? `<div class="found-list">${s.items.map((i) => `<span class="found-chip">${escapeHtml(i.name)}${i.confidence !== "high" ? ` <small>${i.confidence === "low" ? "please check" : "double-check"}</small>` : ""}</span>`).join("")}</div>` : ""}
     ${s.questions.map((q) => questionCard(q, marked.indexOf(q) + 1)).join("")}
     <button class="btn primary block" onclick="commitScan()">Continue to my perishables</button>
     <button class="link" onclick="${{ receipt: "snapReceipt()", photo: "snapFridge()", paste: "pasteReceipt()", forward: "openForward()", outlook: "openOutlook()" }[s.source] || "connectEmail()"}">Start this one again</button>`;
@@ -572,7 +604,8 @@ function foodIcon(name, category) {
   return hit ? hit[1] : { Produce: "🥬", Meat: "🍗", Dairy: "🧀", Other: "🍱" }[category] || "🍱";
 }
 
-const SURE = { high: "AI is sure what this is", medium: "AI is fairly sure what this is", low: "AI isn't sure what this is" };
+/* Only flag items worth a second look; a confident match just says where it came from */
+const SURE = { high: "", medium: "Double-check this one", low: "Please check what this is" };
 
 /* Turn what the AI found into inventory items. Items that match a food the recipes know
    (spinach, tomatoes, chicken, feta, yogurt, eggs) get that id, so recipes can use them. */
@@ -598,10 +631,11 @@ function scanItemsToInventory(items, source) {
       freshness: fresh.freshness,
       urgency: fresh.urgency,
       pastLife: fresh.pastLife,
-      confidence: `From your ${SOURCE_LABEL[source]} · ${SURE[it.confidence] || SURE.medium}`,
+      confidence: [`From your ${SOURCE_LABEL[source]}`, SURE[it.confidence] ?? SURE.medium].filter(Boolean).join(" · "),
       highRisk: known ? known.highRisk : category === "Meat" || category === "Dairy" || FFFood.isHighRisk(it.name),
       status: "detected",
       source,
+      ...(isCloseUp(it.thumb) ? { thumb: it.thumb } : {}),
     };
   });
 }
@@ -749,7 +783,7 @@ function commitScan() {
   const s = state.scan;
   const found = scanItemsToInventory(s.items, s.source);
   const answered = s.questions.filter((q) => q.status === "answered")
-    .map((q) => makeUserItem(q.answer, (q.guess && q.guess.amount) || "some", q.when, "You told us what this is"));
+    .map((q) => Object.assign(makeUserItem(q.answer, (q.guess && q.guess.amount) || "some", q.when, "You told us what this is"), isCloseUp(q.thumb) ? { thumb: q.thumb } : {}));
   const pantry = pantryToInventory(s.pantry, s.source);
   const { added, already } = mergeInventory([...found, ...answered, ...pantry]);
   const unanswered = s.questions.filter((q) => q.status === "open").length;

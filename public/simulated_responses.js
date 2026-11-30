@@ -32,14 +32,14 @@ window.SIM = {
 
   /* 8 example recipes for the Yes / No taste check (emoji tiles) */
   exampleRecipes: [
-    { id: "ex1", name: "Shakshuka",              emoji: "🍳", cuisine: "Mediterranean",  bg: "#fde8d7", image: "https://www.themealdb.com/images/media/meals/g373701551450225.jpg" },
-    { id: "ex2", name: "Chicken tikka masala",   emoji: "🍛", cuisine: "Indian",         bg: "#fff1c9", image: "https://www.themealdb.com/images/media/meals/wyxwsp1486979827.jpg" },
-    { id: "ex3", name: "Chicken tacos",          emoji: "🌮", cuisine: "Mexican",        bg: "#e3f2d9", image: "https://www.themealdb.com/images/media/meals/ypxvwv1505333929.jpg" },
-    { id: "ex4", name: "Greek salad",            emoji: "🥗", cuisine: "Mediterranean",  bg: "#dff0ea", image: "https://www.themealdb.com/images/media/meals/k29viq1585565980.jpg" },
-    { id: "ex5", name: "Spaghetti pomodoro",     emoji: "🍝", cuisine: "Italian",        bg: "#fbe1e1", image: "https://www.themealdb.com/images/media/meals/sutysw1468247559.jpg" },
-    { id: "ex6", name: "Veggie stir-fry noodles",emoji: "🍜", cuisine: "Asian",          bg: "#e6eefc", image: "https://www.themealdb.com/images/media/meals/2wx8cm1763373419.jpg" },
-    { id: "ex7", name: "Falafel wrap",           emoji: "🥙", cuisine: "Middle Eastern", bg: "#f3e8fb", image: "https://www.themealdb.com/images/media/meals/ae6clc1760524712.jpg" },
-    { id: "ex8", name: "Cheeseburger",           emoji: "🍔", cuisine: "American",       bg: "#f6ecdc", image: "https://www.themealdb.com/images/media/meals/44bzep1761848278.jpg" },
+    { id: "ex1", name: "Shakshuka",              emoji: "🍳", cuisine: "Mediterranean",  bg: "#fde8d7", image: "https://www.themealdb.com/images/media/meals/g373701551450225.jpg", ingredients: ["eggs", "tomatoes", "onion", "bell pepper", "garlic", "cumin", "paprika", "olive oil"] },
+    { id: "ex2", name: "Chicken tikka masala",   emoji: "🍛", cuisine: "Indian",         bg: "#fff1c9", image: "https://www.themealdb.com/images/media/meals/wyxwsp1486979827.jpg", ingredients: ["chicken", "yogurt", "double cream", "tomatoes", "onion", "garlic", "ginger", "garam masala"] },
+    { id: "ex3", name: "Chicken tacos",          emoji: "🌮", cuisine: "Mexican",        bg: "#e3f2d9", image: "https://www.themealdb.com/images/media/meals/ypxvwv1505333929.jpg", ingredients: ["chicken", "flour tortillas", "onion", "cilantro", "lime", "chili powder", "cheddar cheese"] },
+    { id: "ex4", name: "Greek salad",            emoji: "🥗", cuisine: "Mediterranean",  bg: "#dff0ea", image: "https://www.themealdb.com/images/media/meals/k29viq1585565980.jpg", ingredients: ["cucumber", "tomatoes", "red onion", "kalamata olives", "feta cheese", "olive oil", "oregano"] },
+    { id: "ex5", name: "Spaghetti pomodoro",     emoji: "🍝", cuisine: "Italian",        bg: "#fbe1e1", image: "https://www.themealdb.com/images/media/meals/sutysw1468247559.jpg", ingredients: ["spaghetti", "tomatoes", "garlic", "basil", "olive oil", "parmesan cheese"] },
+    { id: "ex6", name: "Veggie stir-fry noodles",emoji: "🍜", cuisine: "Asian",          bg: "#e6eefc", image: "https://www.themealdb.com/images/media/meals/2wx8cm1763373419.jpg", ingredients: ["egg noodles", "soy sauce", "broccoli", "carrots", "bell pepper", "garlic", "ginger", "sesame oil"] },
+    { id: "ex7", name: "Falafel wrap",           emoji: "🥙", cuisine: "Middle Eastern", bg: "#f3e8fb", image: "https://www.themealdb.com/images/media/meals/ae6clc1760524712.jpg", ingredients: ["chickpeas", "flatbread", "tahini", "lettuce", "tomatoes", "cucumber", "parsley"] },
+    { id: "ex8", name: "Cheeseburger",           emoji: "🍔", cuisine: "American",       bg: "#f6ecdc", image: "https://www.themealdb.com/images/media/meals/44bzep1761848278.jpg", ingredients: ["beef mince", "burger buns", "cheddar cheese", "lettuce", "tomato", "onion"] },
   ],
 
   /* ---------- Step 1: adding groceries ---------- */

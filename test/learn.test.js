@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { learnProfile, adjustShelfLife, learnedForAI, predictRating, globalStats, parseReason, swappedOut } from "../lib/learn.js";
+import { learnProfile, adjustShelfLife, learnedForAI, predictRating, earlyRating, globalStats, parseReason, swappedOut } from "../lib/learn.js";
 import * as rank from "../lib/rank.js";
 
 const NOW = Date.parse("2026-11-28T18:00:00Z");
@@ -92,4 +92,11 @@ test("the AI gets a short summary, and new people get everyone's outcomes as a h
   assert.equal(predictRating({ id: "c", cuisine: "Mexican" }, {}, g), 4.5);
   assert.equal(predictRating({ id: "b", cuisine: "Italian" }, L, g), 5);
   assert.equal(predictRating({ id: "z", cuisine: "Thai" }, L, g), null);
+});
+
+test("early rating: setup answers only, between 2.5 and 4.5", () => {
+  assert.equal(earlyRating({ cuisine: "Thai" }, {}, []), 3.5);
+  assert.equal(earlyRating({ cuisine: "Mexican" }, { cuisines: ["Mexican"] }, [{ cuisine: "Mexican", answer: "yes" }]), 4.5);
+  assert.equal(earlyRating({ cuisine: "American" }, {}, [{ cuisine: "American", answer: "no" }]), 3);
+  assert.equal(earlyRating({}, {}, []), null);
 });

@@ -84,7 +84,7 @@ function shoppingButton(recipeId) {
   if (!need.length) return "";
   const notYet = need.filter((i) => !onShoppingList(i.name));
   if (!notYet.length) {
-    return `<button class="btn soft block" onclick="go('shopping')">${icon("check")}All ${need.length} on your shopping list · View list</button>`;
+    return `<button class="btn soft block" onclick="go('shopping')">${icon("check")}Added to your shopping list · View list</button>`;
   }
   return `<button class="btn ghost block" onclick="addRecipeToShopping('${recipeId}')">${icon("clipboard")}Add ${notYet.length} missing to shopping list</button>`;
 }

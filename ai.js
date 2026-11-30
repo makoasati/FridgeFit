@@ -64,6 +64,7 @@ const itemProperties = {
   confidence: { type: "string", enum: ["high", "medium", "low"] },
 };
 const photoDays = { daysLeftMin: { type: "integer" }, daysLeftMax: { type: "integer" } };
+const photoSpot = { x: { type: "number" }, y: { type: "number" } };   // where the item is in the photo, for the close-up
 const receiptDays = { fridgeLifeMin: { type: "integer" }, fridgeLifeMax: { type: "integer" } };
 
 /* ------------------------- 1. tonight's recipes ------------------------- */
@@ -149,12 +150,14 @@ List the perishable food you can see: produce (including fruit and vegetables ke
 For each item you can identify:
 ${ITEM_RULES}
 - daysLeftMin and daysLeftMax: a rough range for how many more days it will keep from today, judging by how it looks and how long that food usually lasts. Whole numbers, for example 2 and 4. Use 0 for both if it already looks past its best. Keep ranges honest: this is a guess from a photo.
+- x and y: the center of the item in the photo, as a percentage of the image width and height (0 is the left or top edge, 100 is the right or bottom edge). The app shows a close-up of that spot next to the item.
 
 Some things will look like food but you won't be able to tell what they are, for example an unlabeled container or a bin of pale round items. Put each of those in unclear, with:
 - description: where it is and what it looks like, in a few words, for example "clear bin of pale round items, top shelf".
 - guesses: up to 3 likely answers, most likely first.
 - x and y: the center of the thing in the photo, as a percentage of the image width and height (0 is the left or top edge, 100 is the right or bottom edge).
 Don't put things in unclear that you already listed as items, and don't list drinks or shelf-stable food there either.
+Only ask about things that, if they are food, could go bad within about a week: wrapped meat or fish, leftovers in containers, unlabeled dairy, produce in bags. Leave out jars, bottles and tubes that look like condiments, sauces, dressings, jams, pickles or drinks: they keep for weeks, so they aren't worth a question. Put at most 3 things in unclear, the ones that would spoil fastest first. Every question is work for the person, so ask only what matters.
 
 Only if the photo has no food in it at all, or is too dark or blurry to read, return no items and say what is wrong in photoProblem. If you listed any item, leave photoProblem empty. Never put "this looks like a store" or "this isn't a fridge" in photoProblem. Answer by calling the report_photo_items tool.
 
@@ -169,7 +172,7 @@ const photoTool = {
     properties: {
       items: {
         type: "array",
-        items: { type: "object", properties: { ...itemProperties, ...photoDays }, required: [...Object.keys(itemProperties), ...Object.keys(photoDays)], additionalProperties: false },
+        items: { type: "object", properties: { ...itemProperties, ...photoDays, ...photoSpot }, required: [...Object.keys(itemProperties), ...Object.keys(photoDays), ...Object.keys(photoSpot)], additionalProperties: false },
       },
       unclear: {
         type: "array",
@@ -232,7 +235,7 @@ List every purchased item. Skip totals, subtotals, tax, payment, savings, loyalt
 For perishable lines, also fill in:
 ${ITEM_RULES}
 - fridgeLifeMin and fridgeLifeMax: how many days this food usually keeps in the fridge after it's bought, as whole numbers, for example 5 and 7 for baby spinach. Count from the day of purchase, not from today, and don't adjust for the receipt date: the app does that.
-For an unclear line, fill these fields from your best guess, with low confidence. For pantry and nonfood lines, use name as written, category Other, amount empty, fridgeLifeMin and fridgeLifeMax 0, and confidence high.
+For an unclear line, fill these fields from your best guess, with low confidence. For pantry lines, name is the plain food name in sentence case without sizes or brand codes (for example "Jasmine rice" for "JASMINE RICE 2LB", "Olive oil" for "OLV OIL EV 16.9"). For nonfood lines, use name as written. For both, category Other, amount empty, fridgeLifeMin and fridgeLifeMax 0, and confidence high.
 
 Also give the store name if it is shown, and the purchase date as YYYY-MM-DD if it is shown. Otherwise leave them empty. If this isn't a grocery receipt or order, or you can't read it, return no lines and say why in problem. Otherwise leave problem empty. Answer by calling the report_receipt tool.
 
