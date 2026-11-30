@@ -131,9 +131,14 @@
     return word;
   }
 
+  // Prepared dishes and leftovers ("Moroccan chicken salad", "soup leftovers", "pimento cheese spread") are their
+  // own food: they must not count as the raw ingredient a recipe needs (chicken, cheese).
+  const PREPARED = /\b(leftovers?|salad(?! (leaves|leaf|greens|onions?|cream|cress))|spread|soup|dip|sandwich(es)?|casserole|stew|lasagn[ae](?! (sheets|noodles))|baked dish)\b/;
+
   function standardName(name) {
     const raw = String(name || "").toLowerCase();
     const c = clean(name);
+    if (PREPARED.test(raw)) return c.split(" ").filter(Boolean).map(singular).join(" ");
     for (const [re, family] of FAMILIES) if (re.test(raw) || re.test(c)) return family;
     return c.split(" ").filter(Boolean).map(singular).join(" ");
   }

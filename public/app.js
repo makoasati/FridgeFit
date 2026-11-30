@@ -1020,7 +1020,7 @@ screens.saved = () => {
     ${savedIds.length || cooked.length ? "" : `
       <div class="empty-state"><div class="icon-hero">${icon("book")}</div><h3>Your cookbook is empty</h3>
         <p class="muted">Tap Save to cookbook on any recipe to keep it here for another night.</p></div>`}
-    ${savedIds.length ? `<h4 class="group-title">Want to cook · ${savedIds.length}</h4>` + savedIds.map((id) => row(id, `${recipeById(id).minutes} min · ${matchPercent(id)}% grocery match`)).join("") : ""}
+    ${savedIds.length ? `<h4 class="group-title">Want to cook · ${savedIds.length}</h4>` + savedIds.map((id) => row(id, `${recipeById(id).minutes} min · ${toBuyCount(id) ? `${toBuyCount(id)} to buy` : "have everything"}`)).join("") : ""}
     ${cooked.length ? `<h4 class="group-title">You've cooked · ${cooked.length}</h4>` + cooked.map((m) => row(m.recipeId, "Cooked and saved")).join("") : ""}`;
 };
 
@@ -1044,20 +1044,29 @@ function kitchenItemsFor(recipeId) {
     .sort((a, b) => (URGENCY_ORDER[a.urgency] ?? 2) - (URGENCY_ORDER[b.urgency] ?? 2));
 }
 
-// "1-2d" from an item's freshness, for the little timeline next to each ingredient
+// How long an ingredient has, in plain words, next to it on recipe cards ("use in 2-4 days")
 function itemTimeline(it) {
   if (it.pantryItem) return "pantry";
-  if (it.pastLife) return "check it";
+  if (it.pastLife) return "check it's still good";
   const m = /(\d+)\s*to\s*(\d+)\s*days?/i.exec(it.freshness || "") || /(\d+)\s*days?/i.exec(it.freshness || "");
-  if (!m) return it.urgency === "urgent" ? "use now" : it.urgency === "soon" ? "a few days" : "";
-  return m[2] ? `${m[1]}-${m[2]}d` : `${m[1]}d`;
+  if (!m) return it.urgency === "urgent" ? "use today" : it.urgency === "soon" ? "use in a few days" : "";
+  const min = Number(m[1]), max = Number(m[2] || m[1]);
+  if (max <= 1) return "use today";
+  if (min >= 14) return "good for 2+ weeks";
+  if (min >= 7) return "good for 1+ week";
+  return min === max || !m[2] ? `use in ${max} days` : `use in ${min}-${max} days`;
+}
+
+// How many ingredients you'd need to buy (pantry staples are assumed on hand)
+function toBuyCount(recipeId) {
+  return currentIngredients(recipeId).filter((i) => !i.pantry && !i.leftOut && !i.swappedFrom && (i.markedMissing || !inventoryItem(i.invId))).length;
 }
 
 // Just the ingredients: each kitchen item with a colored dot and how long it has
 // (red: use now, orange: in a few days, green: a week or more, grey: pantry), then what you'd need to buy.
 function foodPoints(entry, max = 4) {
   const items = kitchenItemsFor(entry.recipeId);
-  const toBuy = currentIngredients(entry.recipeId).filter((i) => !i.pantry && !i.leftOut && !i.swappedFrom && (i.markedMissing || !inventoryItem(i.invId))).length;
+  const toBuy = toBuyCount(entry.recipeId);
   const chip = (it) => {
     const level = it.pantryItem ? "pantry" : it.pastLife ? "urgent" : it.urgency || "week";
     const when = itemTimeline(it);
@@ -1065,7 +1074,7 @@ function foodPoints(entry, max = 4) {
   };
   const shown = items.slice(0, max).map(chip);
   if (items.length > max) shown.push(`<li class="fp more">+${items.length - max} more</li>`);
-  if (toBuy) shown.push(`<li class="fp buy">+${toBuy} to buy</li>`);
+  if (toBuy) shown.push(`<li class="fp buy">${toBuy} to buy</li>`);
   return shown.length ? `<ul class="food-points" aria-label="Ingredients from your kitchen">${shown.join("")}</ul>` : "";
 }
 
@@ -1073,11 +1082,10 @@ function foodPoints(entry, max = 4) {
 function statBadges(r) {
   const tonight = minutesTonight();
   const t = !r.minutes ? "" : r.minutes <= tonight ? "good" : r.minutes <= tonight + 15 ? "mid" : "bad";
-  const pct = matchPercent(r.id);
-  const m = pct >= 75 ? "good" : pct >= 40 ? "mid" : "bad";
+  const toBuy = toBuyCount(r.id);
   return `
     <span class="stat ${t}" title="${r.minutes <= tonight ? "Fits your cooking time" : "Longer than your cooking time"}">${icon("clock", "sm")}${r.minutes} min</span>
-    <span class="stat ${m}" title="Share of ingredients you have">${icon("check", "sm")}${pct}% match</span>
+    ${toBuy ? "" : `<span class="stat good" title="Pantry staples like oil and salt are assumed on hand">${icon("check", "sm")}Have everything</span>`}
     <span class="stat plain">${icon("gauge", "sm")}${escapeHtml(r.difficulty || "")}</span>`;
 }
 
@@ -1134,7 +1142,7 @@ screens.recipe = () => {
     <div class="facts">
       <div><b>${r.minutes} min</b><span>About</span></div>
       <div><b>${escapeHtml(r.difficulty)}</b><span>${r.stepCount} steps</span></div>
-      <div><b>${matchPercent(id)}%</b><span>Grocery match</span></div>
+      <div><b>${toBuyCount(id) ? `${toBuyCount(id)} to buy` : "None"}</b><span>${toBuyCount(id) ? "Ingredients" : "To buy"}</span></div>
     </div>
     ${ratingLine(r) ? `<div class="predicted">${ratingLine(r)}</div>` : ""}
     ${(r.tags || []).includes("Plan ahead") ? `<div class="notice">Needs some time ahead (marinating, chilling or rising). Check the steps before you start.</div>` : ""}
