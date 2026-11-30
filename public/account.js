@@ -75,6 +75,7 @@ async function loadSavedData() {
   state.inventory = (me.inventory || []).map((item) => (typeof refreshFreshness === "function" ? refreshFreshness(item) : item));
   state.saved = me.marks.saved || [];
   state.shopping = me.shopping || [];
+  state.reminders = me.reminders !== false;
   state.rejected = (me.marks.rejected || []).map((r) => r.recipeId);
   state.rejectedReasons = Object.fromEntries((me.marks.rejected || []).map((r) => [r.recipeId, r.reason]));
   ACCOUNT.usage = me.usage;
@@ -295,6 +296,11 @@ screens.account = () => {
       <div class="row-between"><span class="muted">Signed in as</span><b>${escapeHtml(email)}</b></div>
       ${demo ? `<p class="small-text muted">This is a demo account. Sign out and tap Try the demo again to start over from the beginning.</p>` : ""}
       ${u ? `<div class="row-between"><span class="muted">AI requests today</span><b>${Math.min(u.today, u.limit)} of ${u.limit}</b></div>` : ""}
+      ${!demo && BACKEND.user ? `<div class="row-between"><span class="muted">"How was it?" email the day after you cook</span>
+        <div class="seg" role="group" aria-label="Reminder emails">
+          <button class="${state.reminders !== false ? "on" : ""}" aria-pressed="${state.reminders !== false}" onclick="setReminders(true)">On</button>
+          <button class="${state.reminders === false ? "on" : ""}" aria-pressed="${state.reminders === false}" onclick="setReminders(false)">Off</button>
+        </div></div>` : ""}
     </div>
     <div class="menu-list">
       <button class="menu-item" onclick="go('quizPrefs')">${icon("utensils")}<span>Tastes and allergies</span><span class="chev">${icon("chev")}</span></button>
@@ -369,6 +375,35 @@ if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
    then tap Approved here. Approved people see "Connect Gmail" the next time they open the app. */
 
 const ADMIN = { list: null, error: "", busy: false };
+
+// The next-day "How was the ...?" email (lib/reminders.js). On unless the person turns it off.
+async function setReminders(on) {
+  const before = state.reminders;
+  state.reminders = on;
+  render();
+  try {
+    const res = await apiFetch("/api/profile", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reminders: on }) });
+    if (!res.ok) throw new Error();
+    toast(on ? "Reminder emails on" : "Reminder emails off");
+  } catch {
+    state.reminders = before;
+    render();
+    toast("Couldn't save that. Try again.");
+  }
+}
+
+// Admin: send today's reminder emails now instead of waiting for the daily run
+async function sendRemindersNow(dry) {
+  ADMIN.reminders = { busy: true };
+  render();
+  try {
+    const res = await apiFetch(`/api/admin/reminders${dry ? "?dry=1" : ""}`, { method: "POST" });
+    ADMIN.reminders = await res.json();
+  } catch {
+    ADMIN.reminders = { ok: false, reason: "Couldn't reach the server." };
+  }
+  if (state.screen === "admin") render();
+}
 
 async function openAdmin() {
   state.accountBack = "account";

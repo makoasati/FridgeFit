@@ -9,5 +9,6 @@
   "aiDailyLimit": 40,
   "demoDailyLimit": 30,
   "demoAiDailyLimit": 15,
-  "photoEffort": "medium"
+  "photoEffort": "medium",
+  "receiptEffort": "low"
 }

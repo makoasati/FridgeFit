@@ -26,6 +26,7 @@ Check progress at any point with `npm run check-setup`. It says what's missing a
 | 8 | You | Outlook: [Microsoft Entra admin center](https://entra.microsoft.com) → App registrations → New. Choose any organizational directory **and personal Microsoft accounts**. Web redirect URI `https://fridgefit-app.vercel.app/auth/outlook/callback` (+ the localhost one). Add API permissions (Microsoft Graph, Delegated): Mail.Read, User.Read, offline_access, openid, email. Create a client secret. Put `MS_CLIENT_ID` and `MS_CLIENT_SECRET` in Vercel. | check-setup: Outlook keys look right |
 | 9 | You | Gmail and the forwarding inbox: Google Auth Platform → Clients → Web application with redirect URI `https://fridgefit-app.vercel.app/auth/google/callback` (+ preview/localhost). Enable the Gmail API. Under Audience, keep **Testing** and add the FridgeFit Gmail account as a test user. Put `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `FORWARD_INBOX_ADDRESS` in Vercel. | |
 | 10 | You | Sign in to the preview as admin → 👤 → Gmail beta requests (admin) → **Connect inbox**, as the FridgeFit Gmail account. | check-setup: "Inbox connected" |
+| 10b | You | Next-day reminder emails: Vercel → Settings → Environment Variables, Production: `CRON_SECRET` (any long random text; Vercel's daily cron sends it) and `APP_URL` = `https://fridgefit-app.vercel.app` (the links in the email). Connect (or reconnect) the inbox after this change so Google asks for the extra **send email** permission. Admin page → Next-day reminder emails → Check who's due. | Admin page says "Sent once a day" |
 | 11 | Claude | Test all three: forward a real receipt from your Gmail and check it arrives; connect a personal Outlook account and scan; request Gmail beta access from a second account, approve it, connect. | Each ends on the review screen with the right groceries |
 
 ## Day 3: polish and ship
@@ -41,6 +42,8 @@ Check progress at any point with `npm run check-setup`. It says what's missing a
 ## After launch: things that need attention
 
 - **Receipts inbox sign-in**: lasts about 7 days in Google's Testing mode. Reconnect from the admin page when check-setup or the admin page says so.
+- **Reminder emails** stop when the inbox sign-in expires (same 7 days). To stop the weekly expiry, set the Google project's Audience to **In production** without verification: Google shows an "unverified app" warning once when you connect, which is fine because only you connect the inbox.
+- **Evaluation**: `npm run eval` reads the test receipts and fridge photo with the real AI and writes `docs/eval/results.md` (about $0.30 a run).
 - **Gmail beta**: approve requests on the admin page (copy addresses into Google Cloud's test users first). Cap: 100.
 - **Microsoft client secret**: expires (up to 2 years). Note the date.
 - **Vercel free plan**: personal, non-commercial use. Moving to a commercial launch means a paid plan.
