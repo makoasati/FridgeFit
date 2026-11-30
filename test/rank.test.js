@@ -170,3 +170,18 @@ test("grouped cuisine picks match the catalog's country names", async () => {
   assert.equal(likes("Asian", "Chinese"), true, "older saved picks still work");
   assert.equal(likes("Peruvian", "Peruvian"), true, "typed-in cuisines match by name");
 });
+
+test("a tight budget pushes down recipes with pricey things to buy; a big one eases the shopping cost", async () => {
+  const { budgetCost, score } = await import("../lib/rank.js");
+  const toBuy = [{ name: "Beef Brisket", canonical: "beef" }, { name: "Carrots", canonical: "carrot" }];
+  assert.equal(budgetCost(toBuy, null), 0);
+  assert.equal(budgetCost(toBuy, "Under $50 / week"), 2 * 1 + 1 * 1.5);
+  assert.equal(budgetCost(toBuy, "$50–$100 / week"), 2 * 0.25 + 0.5);   // old saved dash still counts
+  assert.ok(budgetCost(toBuy, "$100+ / week") < 0);
+  const stew = CATALOG.find((r) => r.id === "stew");
+  const inv = prepareInventory(INVENTORY);
+  const m = matchRecipe(stew, inv);
+  const s = (budget) => score(stew, m, { prefs: { budget } }, { forTonight: false });
+  assert.ok(s("Under $50 / week") < s("$50-$100 / week"));
+  assert.ok(s("$50-$100 / week") < s("$100+ / week"));
+});

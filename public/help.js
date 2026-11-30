@@ -64,7 +64,7 @@ screens.help = () => {
     ${step("5. Rate it, and FridgeFit learns", `
       <ol>
         <li>Rate each meal and add a note if you like.</li>
-        <li>The next day, FridgeFit asks a quick follow-up: how it turned out, and whether the food it estimated was still good.</li>
+        <li>The next day, FridgeFit asks a quick follow-up: how it turned out, and whether the food it estimated was still good. You'll also get a short email with one-tap ratings (turn it off on the Account page).</li>
         <li>Your ratings, swaps, saved and rejected recipes and freshness answers shape what's suggested next: more of what you liked, less of what you didn't.</li>
         <li>See meals cooked and food saved under account (👤) → <b>Your progress</b>.</li>
       </ol>`)}

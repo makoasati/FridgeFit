@@ -19,7 +19,9 @@ import {
   loadMe, saveProfile, syncInventory, syncMarks, logEvent, chargeAI, deleteUserData, addMeal, updateMeal, history,
   gmailAccess, requestGmail, listGmailRequests, decideGmail,
   listSenders, addSender, removeSender, senderMap, verifySender, seenMessageIds, markSeen, getSetting, setSetting, learningMetrics, saveShopping,
+  remindersDue, markReminded, rateFromEmail, stopReminders,
 } from "./lib/user-data.js";
+import { reminderContent, mimeMessage, base64url } from "./lib/reminders.js";
 import * as rank from "./lib/rank.js";
 import { learnedForAI, predictRating, earlyRating, globalStats } from "./lib/learn.js";
 import {
@@ -518,6 +520,8 @@ const receiptStep = {
 // so it works the same on a laptop and on Vercel, and each person connects their own Gmail.
 
 const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
+// Only the receipts inbox asks for this, to send the next-day reminder emails from FridgeFit's own address
+const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
 const GMAIL_API = "https://gmail.googleapis.com/gmail/v1/users/me";
 const GMAIL_COOKIE = "ff_gmail";
 const STATE_COOKIE = "ff_oauth_state";
@@ -692,7 +696,7 @@ async function startInboxAuth(req, res) {
   addCookie(req, res, STATE_COOKIE, state, 600);
   const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   url.search = new URLSearchParams({ client_id: process.env.GOOGLE_CLIENT_ID, redirect_uri: redirectUri(req), response_type: "code",
-    scope: GMAIL_SCOPE, access_type: "offline", prompt: "consent", login_hint: inboxAddress(), state }).toString();
+    scope: `${GMAIL_SCOPE} ${GMAIL_SEND_SCOPE}`, access_type: "offline", prompt: "consent", login_hint: inboxAddress(), state }).toString();
   redirect(res, url.toString());
 }
 
@@ -704,7 +708,7 @@ async function finishInboxAuth(req, res, params) {
     if (String(profile.emailAddress || "").toLowerCase() !== inboxAddress()) {
       return sendHtml(res, 400, authPage("Wrong account", `You signed in as ${escapeText(profile.emailAddress || "?")}. Sign in as ${escapeText(inboxAddress())}, the receipts inbox.`, false));
     }
-    await setSetting(store, INBOX_KEY, seal({ access_token: data.access_token, refresh_token: data.refresh_token, expires_at: Date.now() + data.expires_in * 1000, connected_at: Date.now() }));
+    await setSetting(store, INBOX_KEY, seal({ access_token: data.access_token, refresh_token: data.refresh_token, expires_at: Date.now() + data.expires_in * 1000, connected_at: Date.now(), scope: data.scope || "" }));
     writeLog({ type: "forward", event: "inbox_connected" });
     sendHtml(res, 200, authPage("Receipts inbox connected", "You can close this window.", true));
   } catch (error) {
@@ -775,7 +779,7 @@ async function forwardStatus(req, res) {
     available: !!token,
     address: inboxAddress(),
     senders: await listSenders(store, user),
-    ...(isAdmin(user) ? { admin: { connected: !!token, connectedAt: token?.connected_at || null } } : {}),
+    ...(isAdmin(user) ? { admin: { connected: !!token, connectedAt: token?.connected_at || null, canSend: canSendFrom(token) } } : {}),
   });
 }
 
@@ -1166,6 +1170,120 @@ async function devFindOrCreateUser(email) {
 /* ------------------------------ account data ------------------------------ */
 
 // Returns the signed-in person, or sends 401/503 and returns null
+/* ------------------------------ next-day reminder emails ------------------------------ */
+// Once a day (vercel.json "crons", 22:00 UTC = late afternoon in the US) FridgeFit emails each person
+// who cooked yesterday: "How was the ...?" with one-tap star links. Sent from the receipts inbox
+// (it needs the gmail.send permission, asked for when the admin connects it). The star links carry a
+// sealed token, so they work without signing in and can only rate that one meal.
+
+const canSendFrom = (token) => !!token && String(token.scope || "").includes(GMAIL_SEND_SCOPE);
+const appUrl = (req) => String(process.env.APP_URL || siteOrigin(req)).replace(/\/+$/, "");
+const REMINDER_LINK_DAYS = 14;
+
+async function sendFromInbox(accessToken, raw) {
+  const response = await fetch(`${GMAIL_API}/messages/send`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ raw: base64url(raw) }),
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(`Send failed (${response.status}): ${data.error?.message || "unknown"}`);
+  }
+}
+
+async function runReminders(req, { dryRun = false } = {}) {
+  if (!store || !forwardConfigured()) return { ok: false, reason: "The receipts inbox isn't set up (FORWARD_INBOX_ADDRESS and Google keys)." };
+  const raw = await getSetting(store, INBOX_KEY).catch(() => null);
+  const token = raw ? unseal(raw) : null;
+  if (!token) return { ok: false, reason: "The receipts inbox isn't connected yet." };
+  if (!canSendFrom(token)) return { ok: false, reason: "Reconnect the receipts inbox so it can send reminder emails." };
+  const due = await remindersDue(store);
+  if (dryRun) return { ok: true, due: due.length, sent: 0, failed: 0 };
+  const accessToken = await inboxToken();
+  const base = appUrl(req);
+  const exp = Date.now() + REMINDER_LINK_DAYS * 864e5;
+  let sent = 0, failed = 0;
+  for (const { meal, email } of due) {
+    const rateToken = encodeURIComponent(seal({ k: "rate", u: meal.user_id, m: meal.id, exp }));
+    const stopToken = encodeURIComponent(seal({ k: "stop", u: meal.user_id, exp: Date.now() + 365 * 864e5 }));
+    const content = reminderContent({
+      recipeName: meal.recipe_name,
+      usedItems: meal.used_items || [],
+      links: { rate: (n) => `${base}/api/rate?t=${rateToken}&s=${n}`, app: `${base}/`, stop: `${base}/api/reminders/stop?t=${stopToken}` },
+    });
+    try {
+      await sendFromInbox(accessToken, mimeMessage({ from: inboxAddress(), to: email, ...content }));
+      await markReminded(store, meal.id);
+      sent++;
+    } catch (error) {
+      failed++;
+      writeLog({ type: "reminder_error", error: error.message });
+    }
+  }
+  writeLog({ type: "reminders", due: due.length, sent, failed });
+  return { ok: true, due: due.length, sent, failed };
+}
+
+// Vercel's cron sends "Authorization: Bearer <CRON_SECRET>". An admin can also run it from the admin page.
+function cronAllowed(req) {
+  const secret = process.env.CRON_SECRET;
+  const auth = Buffer.from(String(req.headers.authorization || ""));
+  const want = Buffer.from(`Bearer ${secret || ""}`);
+  if (secret && auth.length === want.length && crypto.timingSafeEqual(auth, want)) return true;
+  return isAdmin(currentUser(req));
+}
+
+const reminderPage = (title, text) => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
+<body style="margin:0;padding:32px 20px;background:#f6f5f0;font:16px system-ui,-apple-system,sans-serif;color:#202420">
+<div style="max-width:440px;margin:0 auto;background:#fff;border-radius:12px;padding:24px">
+<p style="margin:0 0 4px;color:#294838;font-weight:700">FridgeFit</p><h2 style="margin:0 0 8px">${title}</h2><p style="color:#535b53">${text}</p>
+<a href="/" style="display:inline-block;margin-top:8px;padding:12px 18px;border-radius:8px;background:#294838;color:#fff;text-decoration:none;font-weight:600">Open FridgeFit</a></div>`;
+
+function readLinkToken(params, kind) {
+  const t = params.get("t");
+  const data = t ? unseal(t) : null;
+  return data && data.k === kind && data.exp > Date.now() ? data : null;
+}
+
+// The star link opens a page that saves the rating from the browser (a POST), so mail scanners that
+// open every link in an email (Outlook Safe Links and similar) don't rate the meal 5 stars on their own.
+async function handleEmailRating(req, res) {
+  if (req.method === "GET") {
+    const params = new URL(req.url, "http://localhost").searchParams;
+    if (!readLinkToken(params, "rate")) return sendHtml(res, 400, reminderPage("This link has expired", "You can still rate the meal in the app."));
+    const payload = JSON.stringify({ t: params.get("t"), s: Number(params.get("s")) }).replace(/</g, "\\u003c");
+    return sendHtml(res, 200, reminderPage("Saving your rating", `<span id="msg">One moment.</span>`) + `
+<script>
+fetch("/api/rate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(${payload}) })
+  .then((r) => r.json()).then((d) => {
+    document.querySelector("h2").textContent = d.title || "Couldn't save that";
+    document.getElementById("msg").textContent = d.text || d.error || "Please rate the meal in the app.";
+  }).catch(() => { document.getElementById("msg").textContent = "Couldn't reach FridgeFit. Please rate the meal in the app."; });
+</script>`);
+  }
+  const body = await readBody(req, 10_000).catch(() => ({}));
+  const data = readLinkToken(new URLSearchParams({ t: String(body.t || "") }), "rate");
+  if (!data || !store) return sendJson(res, 400, { title: "This link has expired", text: "You can still rate the meal in the app." });
+  try {
+    const out = await rateFromEmail(store, { userId: data.u, mealId: data.m, stars: Number(body.s) });
+    const dish = out.recipeName || "meal";
+    sendJson(res, 200, out.already
+      ? { title: "Already rated", text: `You gave the ${dish} ${out.rating} / 5. Thanks.` }
+      : { title: "Thanks", text: `Saved ${out.rating} / 5 for the ${dish}. Your next picks will take it into account. Open the app to say what's left over.` });
+  } catch (error) {
+    sendJson(res, error.status || 500, { title: "Couldn't save that", text: error.message });
+  }
+}
+
+async function handleStopReminders(req, res) {
+  const params = new URL(req.url, "http://localhost").searchParams;
+  const data = readLinkToken(params, "stop");
+  if (!data || !store) return sendHtml(res, 400, reminderPage("This link has expired", "You can turn reminder emails off on the Account page."));
+  await stopReminders(store, data.u);
+  sendHtml(res, 200, reminderPage("No more reminder emails", "You can turn them back on any time on the Account page."));
+}
+
 function requireUser(req, res) {
   if (!store) { sendJson(res, 503, { error: "Accounts aren't set up on this server yet." }); return null; }
   const user = currentUser(req);
@@ -1300,6 +1418,13 @@ export async function handler(req, res) {
     if (route === "GET /auth/outlook/callback") return await finishOutlookAuth(req, res);
 
     // Admin: Gmail beta requests (only for ADMIN_EMAILS)
+    if (route === "GET /api/cron/reminders" || route === "POST /api/admin/reminders") {
+      if (!cronAllowed(req)) return sendJson(res, 404, { error: "Not found" });
+      const dryRun = new URL(req.url, "http://localhost").searchParams.get("dry") === "1";
+      return sendJson(res, 200, await runReminders(req, { dryRun }));
+    }
+    if (route === "GET /api/rate" || route === "POST /api/rate") return await handleEmailRating(req, res);
+    if (route === "GET /api/reminders/stop") return await handleStopReminders(req, res);
     if (route === "GET /api/admin/metrics") {
       if (!isAdmin(currentUser(req))) return sendJson(res, 404, { error: "Not found" });
       return await withUser(req, res, () => learningMetrics(store));

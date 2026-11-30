@@ -1,7 +1,7 @@
 /* FridgeFit service worker: makes the app installable and lets the app shell open with a weak connection.
    Network first, always: a new deploy shows up immediately. The cache is only a fallback when offline.
    Never touches /api or /auth (accounts, AI and saved data always go to the server). */
-const CACHE = "fridgefit-shell-v5";
+const CACHE = "fridgefit-shell-v6";
 const SHELL = ["/", "/index.html", "/styles.css", "/app.js", "/scan.js", "/mail-sources.js", "/shopping.js", "/help.js", "/account.js", "/simulated_responses.js",
   "/lib/food.js", "/lib/units.js", "/lib/shelf-life.js", "/manifest.webmanifest", "/icons/icon-192.png"];
 
