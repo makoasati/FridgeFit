@@ -1313,7 +1313,7 @@ screens.cook = () => {
     </div>
     ${c.issueOpen ? issueSheet() : `<button class="btn issue block" onclick="openIssue()">${icon("alert", "sm")}Problem with an ingredient?</button>`}
     <div class="row cook-nav">
-      <button class="btn ghost" onclick="cookBack()" ${c.step === 0 ? "disabled" : ""}>Back</button>
+      <button class="btn ghost" onclick="${c.step === 0 ? "leaveCooking()" : "cookBack()"}">${c.step === 0 ? "Back to recipe" : "Back"}</button>
       <button class="btn primary" onclick="${last ? "cookDone()" : "cookNext()"}">${last ? "Done" : "Next step"}</button>
     </div>
     <details class="ing-summary"><summary>Ingredients for this recipe</summary>
@@ -2210,6 +2210,17 @@ function cookBack() {
   render({ scrollTop: true });
 }
 
+/* Leave the cooking steps and go back to the recipe page (top-left arrow, or "Back to recipe" on step 1).
+   Tapping Cook now again starts from step 1. */
+function leaveCooking() {
+  const c = state.cook;
+  const r = recipeById(c.recipeId);
+  log("Cooking", `Left cooking "${r.name}" at step ${c.step + 1} of ${r.steps.length}, back to the recipe`);
+  state.currentRecipe = c.recipeId;
+  c.issueOpen = false;
+  go("recipe");
+}
+
 function openIssue() {
   state.cook.issueOpen = true;
   state.cook.issueKey = null;
@@ -2640,7 +2651,8 @@ function renderAppBar() {
   document.getElementById("appbar").innerHTML = onTab
     ? `<div class="brand">${BRAND}</div><span class="appbar-note"></span>`
     : `
-    ${back ? `<button class="back" onclick="go('${back}')" aria-label="Back">${icon("back")}</button>` : `<span class="back-spacer"></span>`}
+    ${state.screen === "cook" ? `<button class="back" onclick="leaveCooking()" aria-label="Back to the recipe">${icon("back")}</button>`
+      : back ? `<button class="back" onclick="go('${back}')" aria-label="Back">${icon("back")}</button>` : `<span class="back-spacer"></span>`}
     <div class="brand">${BRAND}</div>
     ${setupScreens.includes(state.screen) || typeof accountButton !== "function"
       ? `<span class="appbar-note">${setupScreens.includes(state.screen) && !done ? "Setup" : ""}</span>`
