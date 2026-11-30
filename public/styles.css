@@ -763,7 +763,7 @@ label.btn { cursor: pointer; }
 
 /* Close-ups cut from the fridge photo: next to each "?" question and on Kitchen items */
 .q-head { display: flex; gap: 12px; align-items: center; }
-.close-up { width: 84px; height: 84px; flex: none; border-radius: 10px; object-fit: cover; border: 1px solid var(--line); }
+.close-up { width: 116px; height: 116px; flex: none; border-radius: 10px; object-fit: cover; border: 1px solid var(--line); }
 .close-up.mini { width: 32px; height: 32px; border-radius: 6px; vertical-align: middle; margin-right: 6px; }
 .item-row { flex-wrap: wrap; }
 .item-thumb { flex: none; width: 44px; height: 44px; padding: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: none; cursor: zoom-in; }
