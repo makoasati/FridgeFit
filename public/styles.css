@@ -102,7 +102,8 @@ svg.ic.lg { width: 22px; height: 22px; }
 .back-spacer, .appbar-note { width: 36px; }
 .appbar-note { font-size: 12px; color: var(--ink-3); text-align: right; }
 
-#screen { flex: 1; overflow-y: auto; }
+#screen { flex: 1; overflow-y: auto; scrollbar-width: none; }
+#screen::-webkit-scrollbar { display: none; }
 .screen-inner { padding: 8px 20px 32px; display: flex; flex-direction: column; gap: 14px; }
 
 /* ---------- Bottom tab bar ---------- */
