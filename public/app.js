@@ -502,7 +502,7 @@ function currentIngredients(recipeId) {
   return recipeById(recipeId).ingredients.map((ing) => {
     const mod = mods[ing.key];
     if (mod && mod.status === "swapped") {
-      return { ...ing, name: mod.sub.name, invId: mod.sub.invId, pantry: !!mod.sub.pantry, allergens: mod.sub.allergens || [], swappedFrom: ing.name, leftOut: mod.sub.leftOut };
+      return { ...ing, name: mod.sub.name, invId: mod.sub.invId, pantry: !!mod.sub.pantry, allergens: mod.sub.allergens || [], swappedFrom: ing.name, leftOut: mod.sub.leftOut, subWith: null };
     }
     return { ...ing, markedMissing: mod && mod.status === "missing" };
   });
@@ -1436,13 +1436,16 @@ function ingredientRow(recipeId, ing) {
   else status = `<span class="ing-status missing">${ing.optional ? "Missing · optional" : "Missing"}</span>`;
 
   const swapped = ing.swappedFrom ? `<div class="swapped-note">Swapped for ${escapeHtml(ing.swappedFrom)} · <button class="link" onclick="undoSwap('${ing.key}')">Undo</button></div>` : "";
+  // A confirmed substitute the matching chose (lib/ingredients.js): "Use your red onion instead · same amount"
+  const viaSub = have && ing.subWith && !ing.swappedFrom
+    ? `<div class="swapped-note">Use ${ing.invId ? "your " : ""}${escapeHtml(String(ing.subWith).toLowerCase())} instead${ing.subNote ? ` · ${escapeHtml(ing.subNote)}` : ""}</div>` : "";
   const panel = state.review.swapFor === ing.key ? swapPanel(ing) : "";
   return `
     <div class="ing ${have ? "" : "is-missing"} ${state.review.swapFor === ing.key ? "open" : ""}">
       <div class="ing-row">
         <div class="ing-main">
           <div class="ing-name">${escapeHtml(niceName(ing.name))} <span class="qty">· ${escapeHtml(showQty(ing.qty))}</span></div>
-          ${status}${swapped}
+          ${status}${swapped}${viaSub}
         </div>
         <div class="ing-actions">
           <button class="mini ${ing.markedMissing ? "on" : ""}" onclick="markMissing('${ing.key}')">Missing</button>
@@ -1469,7 +1472,7 @@ function swapPanel(ing) {
         const inFridge = o.invId && inventoryItem(o.invId);
         const best = suggested && state.freshnessAnswers[original.invId] === "no" ? o.name === suggested : n === 0 && o.name !== "Leave it out";
         return `<button class="swap-option ${best ? "best" : ""}" onclick="chooseSwap('${ing.key}', ${n})">
-          <span><b>${escapeHtml(o.name)}</b>${best ? ` <span class="best-tag">Suggested</span>` : ""}<small>${escapeHtml(o.note || "")}${inFridge && !/fridge/i.test(o.note || "") ? " · in your fridge" : ""}</small></span>
+          <span><b>${escapeHtml(o.name)}</b>${best ? ` <span class="best-tag">Suggested</span>` : ""}<small>${escapeHtml(o.note || "")}${inFridge && !/fridge/i.test(o.note || "") ? " · in your fridge" : ""}${o.confirmed ? " · confirmed swap" : ""}</small></span>
           <span class="use">Use</span></button>`;
       }).join("")}
       ${hidden.length ? `<p class="muted small-text">Not shown because of your allergies or dislikes: ${hidden.map((o) => `${o.name} (${(o.allergens || []).join(", ") || "dislike"})`).join(", ")}</p>` : ""}
