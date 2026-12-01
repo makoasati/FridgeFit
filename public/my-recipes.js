@@ -114,11 +114,16 @@ screens.recipeAdd = () => {
     <h2>Add a recipe</h2>
     <p class="muted">Add a recipe you love. AI turns it into clear steps, and after a quick check it's shared with the FridgeFit community (no name shown). You can keep it private instead.</p>
     ${s.error ? `<div class="notice warn">${escapeHtml(s.error)}</div>` : ""}
-    ${option("link", "forward", "Paste a link", real ? "A recipe page on the web. Works for most recipe sites, not Instagram or TikTok." : needsAI, !real)}
+    ${option("link", "forward", "Paste a link", real ? "A recipe page on the web. Some sites (Allrecipes, Instagram, TikTok) don't allow it: paste their text instead." : needsAI, !real)}
     ${s.mode === "link" ? `<form class="search" onsubmit="event.preventDefault(); importRecipeLink()">
         <input id="recipeLink" type="url" inputmode="url" placeholder="https://..." value="${escapeHtml(s.url || "")}">
         <button class="btn primary small" type="submit">Import</button></form>` : ""}
     ${option("text", "clipboard", "Paste the text", real ? "On the recipe page, select all and copy, then paste here. Ads and stories are fine." : needsAI, !real)}
+    ${s.mode === "text" && s.blockedUrl ? `<div class="notice">
+        <b>${escapeHtml(s.blockedNote || "That site doesn't let apps open its recipe pages.")}</b> It takes a few seconds by hand:
+        <ol class="small-text"><li><a href="${escapeHtml(s.blockedUrl)}" target="_blank" rel="noopener">Open the recipe page</a></li>
+        <li>Select all (Ctrl+A, or press and hold, then Select all on a phone) and copy</li><li>Come back and paste it below</li></ol>
+        <span class="small-text muted">We'll credit the original page.</span></div>` : ""}
     ${s.mode === "text" ? `<div class="edit-fields recipe-form">
         <textarea id="recipeText" rows="8" placeholder="Paste the whole recipe page, or your own notes">${escapeHtml(s.text || "")}</textarea>
         <button class="btn primary block" onclick="importRecipeText()">Read the recipe</button></div>` : ""}
@@ -165,13 +170,14 @@ async function importRecipeText() {
   const text = (document.getElementById("recipeText")?.value || "").trim();
   state.recipeImport.text = text;
   if (text.length < 40) { state.recipeImport.error = "Paste the whole recipe: its ingredients and steps."; return render(); }
-  await runRecipeImport({ text }, "text");
+  await runRecipeImport({ text, sourceUrl: state.recipeImport.blockedUrl || null }, "text");
 }
 
 async function importRecipeLink() {
   const url = (document.getElementById("recipeLink")?.value || "").trim();
   if (!/^https?:\/\//i.test(url)) { state.recipeImport.url = url; state.recipeImport.error = "Paste the full link, starting with https://"; return render(); }
   state.recipeImport.url = url;
+  state.recipeImport.blockedUrl = null;
   await runRecipeImport({ url }, "link");
 }
 
@@ -183,12 +189,21 @@ async function runRecipeImport(body, mode) {
   try {
     const res = await apiFetch("/api/recipe-import", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { pasteInstead: !!data.pasteInstead });
     log("AI", `Imported a recipe from ${what} in ${((Date.now() - started) / 1000).toFixed(1)}s (${data.model}): "${data.draft.name}", ${data.draft.ingredients.length} ingredients, ${data.draft.steps.length} steps. Opened for checking before saving.`);
     state.recipeImport.busy = false;
     openRecipeForm(data.draft);
   } catch (error) {
     log("AI", `Recipe import from ${what} failed: ${error.message}`);
+    // The site won't let apps read the page (or there's no recipe text in it): switch to pasting its text,
+    // with a link to open the page and the link kept as the credit
+    if (mode === "link" && error.pasteInstead) {
+      log("Recipe", "Link couldn't be read: switched to Paste the text");
+      state.recipeImport = { ...state.recipeImport, busy: false, mode: "text", error: "", blockedUrl: body.url, blockedNote: error.message, text: "" };
+      render();
+      document.getElementById("recipeText")?.focus();
+      return;
+    }
     // A site that won't open its page: the other ways usually work, so point there
     const hint = mode === "link" && !/screenshot/i.test(error.message) ? " You can also paste the recipe's text or add screenshots." : "";
     state.recipeImport = { ...state.recipeImport, busy: false, error: error.message + hint };
