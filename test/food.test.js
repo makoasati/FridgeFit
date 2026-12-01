@@ -159,3 +159,14 @@ test("dietary needs: each diet keeps out what it should, from ingredients, the n
   assert.equal(F.dietBlocksFood("Vegetarian", "chicken stock cube"), true);
   assert.equal(F.dietBlocksFood("Vegan", "oat milk"), false);
 });
+
+test("specific cheeses don't match a plain block of cheese", () => {
+  const F = globalThis.FFFood;
+  assert.ok(!F.sameFood("Farmers cheese", "Block cheese"), "farmer's cheese isn't any cheese");
+  assert.ok(F.sameFood("Farmer's cheese", "Cottage cheese"), "it's a fresh cheese, like cottage cheese and ricotta");
+  assert.ok(F.sameFood("Quark", "Ricotta"));
+  assert.ok(!F.sameFood("Goat cheese", "Cheese"));
+  assert.ok(!F.sameFood("Crumbled blue cheese", "Shredded cheese"));
+  assert.ok(F.sameFood("Shredded cheese", "Block cheese"), "plain cheese still matches plain cheese");
+  assert.ok(F.allergensFor("Farmers cheese").includes("Dairy"));
+});

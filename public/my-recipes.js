@@ -234,7 +234,7 @@ const canShare = () => !(BACKEND.user && BACKEND.user.demo);
 
 function openRecipeForm(d, id = null) {
   state.recipeDraft = {
-    id, origin: d.origin || "typed", sourceUrl: d.sourceUrl || null, allergens: d.allergens || [],
+    id, origin: d.origin || "typed", sourceUrl: d.sourceUrl || null, imageUrl: d.imageUrl || d.image || null, allergens: d.allergens || [],
     name: d.name || "", cuisine: d.cuisine || "", minutes: d.minutes || "", difficulty: d.difficulty || "", servings: d.servings || "",
     ingredients: (d.ingredients || []).map(lineFor).join("\n"), steps: (d.steps || []).join("\n"),
     // New recipes are shared by default (after the AI check); an edit keeps what the person chose
@@ -266,6 +266,8 @@ screens.recipeForm = () => {
     <h2>${d.id ? "Edit your recipe" : d.origin === "typed" ? "Your recipe" : "Check the recipe"}</h2>
     ${from && !d.id ? `<div class="notice">AI copied this from ${from} and turned it into clear steps. Check it before saving, especially the amounts.</div>` : ""}
     ${d.sourceUrl ? `<p class="muted small-text">From <a href="${escapeHtml(d.sourceUrl)}" target="_blank" rel="noopener">${escapeHtml(new URL(d.sourceUrl).hostname)}</a></p>` : ""}
+    ${d.imageUrl ? `<div class="recipe-hero photo form-photo" style="background-image:url('${escapeHtml(d.imageUrl)}')" role="img" aria-label="Recipe photo"></div>
+      <p class="small-text muted">The photo from the recipe page. <button class="link" onclick="syncRecipeDraft(); state.recipeDraft.imageUrl = null; render()">Remove photo</button></p>` : ""}
     ${d.error ? `<div class="notice warn">${escapeHtml(d.error)}</div>` : ""}
     <div class="edit-fields recipe-form">
       ${field("name", "Recipe name", 'placeholder="e.g. Grandma\'s lentil soup" maxlength="120"')}
@@ -298,7 +300,7 @@ async function saveMyRecipe() {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...rankContext([]), id: d.id, recipe: {
         name: d.name, cuisine: d.cuisine, minutes: d.minutes, servings: d.servings, difficulty: d.difficulty,
-        ingredients: lines(d.ingredients), steps: lines(d.steps), allergens: d.allergens, origin: d.origin, sourceUrl: d.sourceUrl, shared: d.shared,
+        ingredients: lines(d.ingredients), steps: lines(d.steps), allergens: d.allergens, origin: d.origin, sourceUrl: d.sourceUrl, imageUrl: d.imageUrl, shared: d.shared,
       } }),
     });
     const data = await res.json().catch(() => ({}));
