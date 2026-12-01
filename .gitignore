@@ -14,3 +14,4 @@ Thumbs.db
 
 # Local database when running without Supabase, and recipe import working files
 data/
+docs/eval/last-run.json

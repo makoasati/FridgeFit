@@ -188,3 +188,19 @@ test("taste examples: picked cuisines first, never allergens, plus something dif
   assert.deepEqual(out.results.slice(0, 2).map((r) => out.recipes[r.recipeId].cuisine).sort(), ["Mexican", "Thai"], "spread across picked cuisines");
   assert.ok(names.filter((n) => ["tacos", "enchiladas", "green curry"].includes(n)).length === 2, "2 from picked cuisines, 2 others");
 });
+
+test("a tight budget pushes down recipes with pricey things to buy; a big one eases the shopping cost", async () => {
+  const { budgetCost, score } = await import("../lib/rank.js");
+  const toBuy = [{ name: "Beef Brisket", canonical: "beef" }, { name: "Carrots", canonical: "carrot" }];
+  assert.equal(budgetCost(toBuy, null), 0);
+  assert.equal(budgetCost(toBuy, "Under $50 / week"), 2 * 0.5 + 1 * 0.5);
+  assert.equal(budgetCost(toBuy, "$50–$100 / week"), 0);   // old saved dash still matches; middle budget is neutral
+  assert.ok(budgetCost(toBuy, "$100+ / week") < 0);
+  assert.ok(budgetCost(toBuy, "Under $50 / week") < 1.5 * toBuy.length, "lighter than the base cost of buying");
+  const stew = CATALOG.find((r) => r.id === "stew");
+  const inv = prepareInventory(INVENTORY);
+  const m = matchRecipe(stew, inv);
+  const s = (budget) => score(stew, m, { prefs: { budget } }, { forTonight: false });
+  assert.ok(s("Under $50 / week") < s("$50-$100 / week"));
+  assert.ok(s("$50-$100 / week") < s("$100+ / week"));
+});

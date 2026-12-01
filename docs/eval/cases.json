@@ -1,0 +1,131 @@
+{
+  "about": "Ground truth for scripts/eval.js. Each receipt lists every real purchase line once (repeated lines count once). `find` is a case-insensitive regex tried against the AI's name and raw text; `kinds` are the answers counted as right. `ignore` lines (discount and loyalty lines) don't count as extras if the AI lists them. Photo cases list what must be found and what must not be listed.",
+  "receipts": [
+    {
+      "id": "jewel-osco",
+      "file": "docs/test-photos/sample-receipt.png",
+      "store": "jewel",
+      "date": "2026-11-16",
+      "items": [
+        { "label": "Baby spinach", "find": "spin|spnch", "kinds": ["perishable"] },
+        { "label": "Chicken breast", "find": "chi?c?ke?n|chkn", "kinds": ["perishable"] },
+        { "label": "Greek yogurt", "find": "yog", "kinds": ["perishable"] },
+        { "label": "Eggs", "find": "egg", "kinds": ["perishable"] },
+        { "label": "Strawberries", "find": "stra?wb", "kinds": ["perishable"] },
+        { "label": "Avocados", "find": "avoc", "kinds": ["perishable"] },
+        { "label": "Cherry tomatoes", "find": "tom", "kinds": ["perishable"] },
+        { "label": "Kerrygold butter", "find": "butter|btr", "kinds": ["perishable"] },
+        { "label": "SG MZZ FRS 8 (fresh mozzarella)", "find": "mzz|mozz", "kinds": ["perishable", "unclear"] },
+        { "label": "OS PLM 2CT (plums)", "find": "plm|plum", "kinds": ["perishable", "unclear"] },
+        { "label": "Jasmine rice", "find": "rice", "kinds": ["pantry"] },
+        { "label": "Olive oil", "find": "ol(i)?v|oil", "kinds": ["pantry"] },
+        { "label": "Paper towels", "find": "pa?pe?r|twl|towel", "kinds": ["nonfood"] },
+        { "label": "Bag fee", "find": "bag", "kinds": ["nonfood"] }
+      ],
+      "ignore": ["savings"]
+    },
+    {
+      "id": "walmart",
+      "file": "docs/test-photos/walmart-receipt.jpg",
+      "store": "walmart",
+      "date": "2011-11-06",
+      "items": [
+        { "label": "Bread", "find": "bread", "kinds": ["pantry", "perishable"] },
+        { "label": "Peanut butter", "find": "pe?a?nu?t|pnt", "kinds": ["pantry"] },
+        { "label": "Parmesan 16oz", "find": "parm", "kinds": ["perishable", "pantry"] },
+        { "label": "Canned chunk chicken", "find": "chi?c?ke?n|chkn", "kinds": ["pantry", "perishable"] },
+        { "label": "Nitrile gloves", "find": "nitril|glove", "kinds": ["nonfood"] },
+        { "label": "Folgers coffee", "find": "folger|coffee", "kinds": ["pantry"] },
+        { "label": "Twist Up soda", "find": "twist|soda", "kinds": ["pantry", "nonfood"] },
+        { "label": "Eggs", "find": "egg", "kinds": ["perishable"] }
+      ],
+      "ignore": []
+    },
+    {
+      "id": "produce-market",
+      "file": "docs/test-photos/produce-receipt.jpeg",
+      "store": "",
+      "date": "2016-06-01",
+      "items": [
+        { "label": "Zucchini", "find": "zuc", "kinds": ["perishable"] },
+        { "label": "Bananas", "find": "banan", "kinds": ["perishable"] },
+        { "label": "Potatoes", "find": "potat", "kinds": ["perishable", "pantry"] },
+        { "label": "Broccoli", "find": "brocc", "kinds": ["perishable"] },
+        { "label": "Brussels sprouts", "find": "bruss|sprout", "kinds": ["perishable"] },
+        { "label": "Green grapes", "find": "grapes? green|green grape|^grapes?$", "kinds": ["perishable"] },
+        { "label": "Snow peas", "find": "pea", "kinds": ["perishable"] },
+        { "label": "Grape tomatoes", "find": "tomat", "kinds": ["perishable"] },
+        { "label": "Iceberg lettuce", "find": "lettuce|iceberg", "kinds": ["perishable"] }
+      ],
+      "ignore": ["special", "loyalty", "discount"]
+    },
+    {
+      "id": "maple-lane",
+      "file": "docs/test-photos/maple-lane-receipt.jpg",
+      "store": "maple",
+      "date": "2026-11-29",
+      "items": [
+        { "label": "Chicken breast", "find": "chicken", "kinds": ["perishable"] },
+        { "label": "Ground beef", "find": "beef", "kinds": ["perishable"] },
+        { "label": "Bacon", "find": "bacon", "kinds": ["perishable"] },
+        { "label": "Eggs", "find": "egg", "kinds": ["perishable"] },
+        { "label": "Cremini mushrooms", "find": "mushroom|cremini", "kinds": ["perishable"] },
+        { "label": "Carrots", "find": "carrot", "kinds": ["perishable"] },
+        { "label": "Yellow onions", "find": "onion", "kinds": ["perishable", "pantry"] },
+        { "label": "Cheddar", "find": "cheddar", "kinds": ["perishable"] },
+        { "label": "Parmesan", "find": "parm", "kinds": ["perishable", "pantry"] },
+        { "label": "Broccoli", "find": "brocc", "kinds": ["perishable"] },
+        { "label": "Baby spinach", "find": "spinach", "kinds": ["perishable"] },
+        { "label": "Red bell pepper", "find": "pepper", "kinds": ["perishable"] },
+        { "label": "Zucchini", "find": "zucc", "kinds": ["perishable"] },
+        { "label": "Garlic", "find": "garlic", "kinds": ["pantry", "perishable"] },
+        { "label": "Penne", "find": "penne|pasta", "kinds": ["pantry"] },
+        { "label": "White rice", "find": "rice", "kinds": ["pantry"] },
+        { "label": "Canned tomatoes", "find": "tomato", "kinds": ["pantry"] }
+      ],
+      "ignore": []
+    }
+  ],
+  "pasted": [
+    {
+      "id": "pasted-order-email",
+      "from": "orders@freshcart.example",
+      "subject": "Your FreshCart order is delivered",
+      "date": "Sat, 28 Nov 2026 18:02:00 -0600",
+      "text": "Thanks for shopping with FreshCart!\nOrder #88213 delivered Nov 28\n\nItems\nOrganic Baby Kale 5 oz  x1  $4.49\nWild Salmon Fillet 1.1 lb  x1  $13.20\nLemons  x3  $2.37\nFage Total 2% Greek Yogurt 17.6 oz  x1  $5.99\nHass Avocados, bag of 4  x1  $5.49\nBarilla Spaghetti 1 lb  x2  $3.58\nLa Croix Lime 12 pk  x1  $5.99\nBounty Paper Towels 6 rolls  x1  $12.99\nShredded Mozzarella 8 oz  x1  $3.29\n\nSubtotal $57.39\nDelivery fee $3.99\nTip $6.00\nTotal $67.38\n\nNeed help? Reply to this email.",
+      "items": [
+        { "label": "Baby kale", "find": "kale", "kinds": ["perishable"] },
+        { "label": "Salmon", "find": "salmon", "kinds": ["perishable"] },
+        { "label": "Lemons", "find": "lemon", "kinds": ["perishable"] },
+        { "label": "Greek yogurt", "find": "yog", "kinds": ["perishable"] },
+        { "label": "Avocados", "find": "avoc", "kinds": ["perishable"] },
+        { "label": "Spaghetti", "find": "spagh|pasta", "kinds": ["pantry"] },
+        { "label": "La Croix", "find": "croix|sparkling|seltzer|water", "kinds": ["pantry", "nonfood"] },
+        { "label": "Paper towels", "find": "towel", "kinds": ["nonfood"] },
+        { "label": "Shredded mozzarella", "find": "mozz", "kinds": ["perishable"] }
+      ],
+      "ignore": ["delivery", "tip", "fee"]
+    }
+  ],
+  "photos": [
+    {
+      "id": "demo-fridge",
+      "file": "public/samples/fridge.jpg",
+      "mustFind": [
+        { "label": "Greek yogurt", "find": "yog" },
+        { "label": "Eggs", "find": "egg" },
+        { "label": "Limes", "find": "lime" },
+        { "label": "Fresh herbs", "find": "herb|parsley|cilantro|coriander" },
+        { "label": "Almond milk", "find": "almond|milk" },
+        { "label": "Kimchi", "find": "kimchi" },
+        { "label": "Raw meat package", "find": "meat|beef|pork|turkey|chicken|salmon|fish" }
+      ],
+      "mustNotList": [
+        { "label": "Lemons (they're limes)", "find": "lemon" },
+        { "label": "Yellow pepper", "find": "yellow pepper" },
+        { "label": "Hemp seeds (not perishable)", "find": "hemp" },
+        { "label": "Strawberries (they're raspberries)", "find": "strawberr" }
+      ]
+    }
+  ]
+}

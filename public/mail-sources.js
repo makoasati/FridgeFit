@@ -245,5 +245,21 @@ function inboxAdminCard() {
       <div class="who">${escapeHtml(FORWARD.address)}</div>
       <div class="meta">${a.connected ? `Connected ${days === 0 ? "today" : `${days} day${days === 1 ? "" : "s"} ago`}. In Google's Testing mode this lasts about 7 days; reconnect if checks start failing.` : "Not connected yet. Sign in as the inbox account."}</div>
       <button class="btn ${a.connected ? "ghost" : "primary"} small" onclick="window.open('/auth/inbox', 'inbox-sign-in', 'width=520,height=700')">${a.connected ? "Reconnect inbox" : "Connect inbox"}</button>
+    </div>
+    ${remindersAdminCard(a)}`;
+}
+
+// The next-day "How was the ...?" emails go out from the receipts inbox once a day (vercel.json crons)
+function remindersAdminCard(a) {
+  const r = typeof ADMIN !== "undefined" ? ADMIN.reminders : null;
+  const result = !r ? "" : r.busy ? "Working..." : r.ok
+    ? (r.sent || r.failed ? `Sent ${r.sent}${r.failed ? `, ${r.failed} failed (see the logs)` : ""}.` : `${r.due} meal${r.due === 1 ? "" : "s"} due right now.`)
+    : escapeHtml(r.reason || r.error || "Didn't run.");
+  return `
+    <h3 class="section-label">Next-day reminder emails</h3>
+    <div class="admin-row">
+      <div class="who">"How was the ...?" with one-tap ratings</div>
+      <div class="meta">${!a.connected ? "Connect the inbox first. The emails are sent from it." : a.canSend ? "Sent once a day (late afternoon) to people who cooked 14 to 48 hours ago and haven't rated the meal." : "Reconnect the inbox once so it's allowed to send email."}${result ? `<br><b>${result}</b>` : ""}</div>
+      ${a.connected && a.canSend ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost small" onclick="sendRemindersNow(true)">Check who's due</button><button class="btn primary small" onclick="sendRemindersNow(false)">Send now</button></div>` : ""}
     </div>`;
 }

@@ -1120,7 +1120,7 @@ screens.home = () => {
     ${pending ? `
       <button class="followup-card" onclick="openFollowUp(state.pendingFollowUp)">
         <span class="notif-icon">${icon("bell")}</span>
-        <span><b>How was the ${escapeHtml(pending.recipeName || "meal")}?</b><small>Rate it and tell us what's left. It makes tomorrow's picks better.</small></span>
+        <span><b>How was the ${escapeHtml(pending.recipeName || "meal")}?</b><small>${Number.isInteger(pending.rating) ? "Thanks for rating it. Tell us what's left so the kitchen stays right." : "Rate it and tell us what's left. It makes tomorrow's picks better."}</small></span>
         <span class="chev">${icon("chev")}</span>
       </button>` : ""}
     ${kitchenNudge()}
@@ -2804,7 +2804,10 @@ function openFollowUp(pending) {
   const meal = pending
     ? { id: pending.id, recipeId: pending.recipeId, recipeName: pending.recipeName, usedItems: pending.usedItems || [], wentBadIds: [] }
     : { id: c.mealId, recipeId: c.recipeId, recipeName: recipeById(c.recipeId).name, usedItems: c.usedItems || [], usedIds: c.used || [], wentBadIds: c.wentBadIds || [] };
-  state.follow = { taste: null, recipe: [], ingredients: {}, still: {}, comment: "", meal };
+  // Rated from the reminder email already: start with that answer picked, and don't ask it again unless they change it
+  const rated = pending && Number.isInteger(pending.rating) ? pending.rating : null;
+  const preset = rated == null ? null : rated >= 4 ? 0 : rated === 3 ? 1 : 2;
+  state.follow = { taste: preset, presetTaste: preset, emailRating: rated, recipe: [], ingredients: {}, still: {}, comment: "", meal };
   // Anything the user already threw out while cooking arrives pre-answered as "Went bad"
   state.inventory.filter((i) => meal.wentBadIds.includes(i.id)).forEach((i) => { state.follow.ingredients[i.id] = "Went bad"; });
   log("Follow-up", `Opened the follow-up for "${meal.recipeName}"${pending ? " (cooked on an earlier visit)" : ""}`);
@@ -2890,7 +2893,7 @@ async function saveFollowUp() {
     render();
     const nameOf = (id) => ((state.inventory.find((i) => i.id === id) || (f.meal.usedItems || []).find((u) => u.id === id) || {}).name || id);
     const ok = await patchMeal(f.meal.id, {
-      ...(taste ? { rating: taste.score } : {}),
+      ...(taste && !(f.emailRating != null && f.taste === f.presetTaste) ? { rating: taste.score } : {}),
       followUp: {
         taste: taste ? taste.label : null,
         recipe: f.recipe,
