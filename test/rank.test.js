@@ -199,3 +199,16 @@ test("search says which matches allergies or dislikes hide, and finds saved reci
   assert.deepEqual(search(CATALOG, ctx({ exclude: ["spinachSoup"] }), "spinach soup").results.map((r) => r.recipeId), ["spinachSoup"]);
   assert.deepEqual(search(CATALOG, ctx(), "", "Spicy").hidden, [], "no note without search words");
 });
+
+test("a recipe whose only real ingredient is missing isn't a match just because you have its pantry staples", () => {
+  const lollipop = { id: "lollipop", name: "Chicken Lollipop", category: "Chicken", cuisine: "Chinese", minutes: 15, difficulty: "Medium", steps: ["a"], tags: [], allergens: [],
+    ingredients: [ing("Chicken Wings", "chicken"), pantry("Garlic", "garlic"), pantry("Salt", "salt")] };
+  const salad = (id, canonical) => ({ id, name: id, category: "Vegetarian", cuisine: "", minutes: 15, difficulty: "Easy", steps: ["a"], tags: [], allergens: [],
+    ingredients: [ing(canonical, canonical), pantry("Garlic", "garlic")] });
+  const catalog = [lollipop, salad("s1", "spinach"), salad("s2", "tomato"), salad("s3", "cucumber")];
+  const inventory = [{ id: "g", name: "Garlic", canonical: "garlic", urgency: "urgent" }, { id: "sp", name: "Spinach", canonical: "spinach", urgency: "soon" },
+    { id: "t", name: "Tomato", canonical: "tomato", urgency: "soon" }, { id: "c", name: "Cucumber", canonical: "cucumber", urgency: "soon" }];
+  const ids = shortlist(catalog, ctx({ inventory }), 10).map((e) => e.recipe.id);
+  assert.ok(!ids.includes("lollipop"), ids.join(","));
+  assert.equal(ids.length, 3);
+});
