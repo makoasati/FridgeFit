@@ -810,7 +810,7 @@ function sourceCard({ key, keys, icon, title, hint, onclick, badge }) {
 
 screens.addGroceries = () => {
   const real = BACKEND.mode === "real";
-  const count = state.inventory.length;
+  const count = state.inventory.filter((i) => !["spoiled", "missing", "used"].includes(i.status)).length;
   return `
   ${setupProgress(3)}
   <h2>Add your groceries</h2>
@@ -833,7 +833,7 @@ screens.addGroceries = () => {
     badge: real && BACKEND.accounts !== "local" ? { cls: "light", text: "Beta" } : null })
     : gmailRequestCard()}
   ${count
-    ? `<button class="btn primary block" onclick="go('perishables')">Review my ${count} perishable${count === 1 ? "" : "s"}</button>`
+    ? `<button class="btn primary block" onclick="go('perishables')">Review my ${count} item${count === 1 ? "" : "s"}</button>`
     : expectationCard("estimate")}`;
 };
 
