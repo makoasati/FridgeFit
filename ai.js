@@ -13,7 +13,7 @@ import Anthropic from "@anthropic-ai/sdk";
 /* ------------------------------ shared ------------------------------ */
 
 // Sends one request that should end with a call to `toolName`, and returns that call's input.
-async function callWithTool(request, toolName, config) {
+async function callWithTool(request, toolName, config, requestOptions) {
   if (config.provider !== "anthropic") {
     throw new Error(`Provider "${config.provider}" isn't set up yet. Only "anthropic" is supported.`);
   }
@@ -24,7 +24,7 @@ async function callWithTool(request, toolName, config) {
   }
 
   const client = new Anthropic(); // reads ANTHROPIC_API_KEY from the environment (.env)
-  const response = await client.beta.messages.create(request);
+  const response = await client.beta.messages.create(request, requestOptions);
 
   const result = {
     request,
@@ -202,11 +202,11 @@ const photoTool = {
 };
 
 // image: { mediaType: "image/jpeg" | "image/png" | "image/webp" | "image/gif", data: base64 string }
-export async function detectPhotoItems(image, config) {
+export async function detectPhotoItems(image, config, { effort, note, requestOptions } = {}) {
   const request = {
     model: config.photoModel || config.model,
     max_tokens: config.maxTokens ?? 16000,
-    output_config: { effort: config.photoEffort || config.effort || "low" },
+    output_config: { effort: effort || config.photoEffort || config.effort || "low" },
     system: PHOTO_PROMPT,
     tools: [photoTool],
     tool_choice: { type: "auto" },
@@ -218,10 +218,11 @@ export async function detectPhotoItems(image, config) {
         { type: "text", text: image.grid
           ? "List the perishable food in the first photo with the report_photo_items tool. The second is the same photo with a grid, only for saying where each thing is."
           : "List the perishable food in this photo with the report_photo_items tool." },
+        ...(note ? [{ type: "text", text: note }] : []),
       ],
     }],
   };
-  const result = await callWithTool(request, "report_photo_items", config);
+  const result = await callWithTool(request, "report_photo_items", config, requestOptions);
   const out = result.toolInput || {};
   // A grid cell ("C4") → the middle of that cell, as percentages of the width and height. null if unknown.
   const spot = (cell) => {
@@ -237,6 +238,42 @@ export async function detectPhotoItems(image, config) {
     : [];
   result.photoProblem = String(out.photoProblem || "");
   return result;
+}
+
+// A fridge scan made of close-up tiles (one or more photos, each cut into overlapping pieces).
+// Every tile is its own request, all sent at once, so the wait is about one small request.
+// After `deadlineMs` the scan answers with the tiles that are done (it waits for at least one),
+// and stops the rest. photos: [{ tiles: [{ mediaType, data, grid, box }] }]
+const TILE_NOTE = (n, total, photoNo, photos) => `This is close-up ${n} of ${total} from ${photos > 1 ? `photo ${photoNo} of ${photos}` : "the photo"}; neighbouring close-ups overlap a little. List every perishable item you can see in it, including small ones on door shelves and at the edges (butter, cheese, yogurt cups, leftovers in containers, deli meat, herbs). Look over the whole close-up, shelf by shelf, before you answer, and don't stop early. Skip something cut off at the edge only if you can't tell what it is. Put at most 2 things in unclear.`;
+
+export async function detectPhotoTiles(photos, config, { deadlineMs = 9000, hardLimitMs = 25000 } = {}) {
+  const jobs = [];
+  photos.forEach((p, photo) => p.tiles.forEach((tile, n) => jobs.push({ photo, n, tile, total: p.tiles.length })));
+  const controller = new AbortController();
+  const started = Date.now();
+  const done = [];
+  const errors = [];
+  const runs = jobs.map((job) => detectPhotoItems(job.tile, config, {
+    effort: config.photoTileEffort || "low",
+    note: jobs.length > 1 ? TILE_NOTE(job.n + 1, job.total, job.photo + 1, photos.length) : null,
+    requestOptions: { signal: controller.signal, maxRetries: 0, timeout: hardLimitMs },
+  }).then((r) => { done.push({ ...job, result: r, ms: Date.now() - started }); },
+    (e) => { if (!controller.signal.aborted) errors.push({ ...job, error: e }); }));
+
+  const all = Promise.allSettled(runs);
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
+  await Promise.race([all, wait(deadlineMs)]);
+  // Nothing back yet: keep waiting for the first tile (up to the hard limit), then a little for the others
+  while (!done.length && errors.length < jobs.length && Date.now() - started < hardLimitMs) {
+    await Promise.race([all, wait(250)]);
+  }
+  controller.abort();
+  if (!done.length) {
+    const first = errors[0]?.error;
+    throw first || new Error("The photo took too long to read.");
+  }
+  done.sort((a, b) => a.photo - b.photo || a.n - b.n);
+  return { done, errors, total: jobs.length, ms: Date.now() - started };
 }
 
 /* ---------------------- 3. receipt photo or email ---------------------- */

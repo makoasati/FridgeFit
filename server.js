@@ -9,7 +9,8 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
-import { pickTonightRecipes, detectPhotoItems, readReceipt, suggestSwaps, recalibrateRecipe, importRecipe, checkRecipe } from "./ai.js";
+import { mergeTiles, tilePlan } from "./lib/photo-merge.js";
+import { pickTonightRecipes, detectPhotoItems, detectPhotoTiles, readReceipt, suggestSwaps, recalibrateRecipe, importRecipe, checkRecipe } from "./ai.js";
 import * as userRecipes from "./lib/user-recipes.js";
 import dns from "node:dns";
 import { createStore, supabaseConfigured } from "./lib/store.js";
@@ -931,6 +932,7 @@ async function handleReceiptText(req, res) {
 async function handleImageStep(req, res, { step, prefix, run, toResponse }) {
   const config = readConfig();
   const body = await readBody(req, 15_000_000);
+  if (step === "fridge_or_pantry_photo" && Array.isArray(body.photos)) return handlePhotoTiles(req, res, body);
   const ext = IMAGE_TYPES[body.mediaType];
   if (!ext || typeof body.data !== "string" || !body.data.length) {
     return sendJson(res, 400, { error: "Send a JPEG, PNG, WebP or GIF photo." });
@@ -968,6 +970,63 @@ async function handleImageStep(req, res, { step, prefix, run, toResponse }) {
       latencyMs: Date.now() - started, imageFile, error: message,
       output: detail(error.result ? { stopReason: error.result.stopReason, content: error.result.content } : null),
     });
+    console.error(`AI error: ${message}`);
+    sendJson(res, 502, { error: friendlyError(error), detail: message });
+  }
+}
+
+/* Fridge or pantry photos sent as close-up tiles (the app cuts them; see public/scan.js).
+   Up to 6 photos in one go. Counts as one AI request against the daily limit. */
+const MAX_SCAN_PHOTOS = 6;
+const validImage = (im) => im && IMAGE_TYPES[im.mediaType] && typeof im.data === "string" && im.data.length > 0;
+function cleanTile(t) {
+  if (!validImage(t)) return null;
+  const b = t.box || {};
+  const box = [b.x, b.y, b.w, b.h].every(Number.isFinite) ? { x: b.x, y: b.y, w: b.w, h: b.h } : { x: 0, y: 0, w: 100, h: 100 };
+  const g = t.grid;
+  const grid = validImage(g) && Number.isInteger(g.cols) && Number.isInteger(g.rows) && g.cols > 0 && g.cols <= 26 && g.rows > 0 && g.rows <= 26
+    ? { mediaType: g.mediaType, data: g.data, cols: g.cols, rows: g.rows } : null;
+  return { mediaType: t.mediaType, data: t.data, box, ...(grid ? { grid } : {}) };
+}
+
+async function handlePhotoTiles(req, res, body) {
+  const config = readConfig();
+  const photos = (Array.isArray(body.photos) ? body.photos : []).slice(0, MAX_SCAN_PHOTOS)
+    .map((p) => ({ tiles: (Array.isArray(p?.tiles) ? p.tiles : []).slice(0, tilePlan(1)).map(cleanTile).filter(Boolean) }))
+    .filter((p) => p.tiles.length);
+  if (!photos.length) return sendJson(res, 400, { error: "Send a JPEG, PNG, WebP or GIF photo." });
+  const tileCount = photos.reduce((n, p) => n + p.tiles.length, 0);
+  const kb = Math.round(photos.reduce((n, p) => n + p.tiles.reduce((m, t) => m + t.data.length, 0), 0) * 3 / 4 / 1024);
+  let imageFile = null;
+  if (!ON_VERCEL) {   // the first close-up, so the log page shows what the AI looked at
+    fs.mkdirSync(IMAGE_DIR, { recursive: true });
+    imageFile = `photo-${new Date().toISOString().replace(/[:.]/g, "-")}${IMAGE_TYPES[photos[0].tiles[0].mediaType]}`;
+    fs.writeFileSync(path.join(IMAGE_DIR, imageFile), Buffer.from(photos[0].tiles[0].data, "base64"));
+  }
+  const started = Date.now();
+  try {
+    const scan = await detectPhotoTiles(photos, config, { deadlineMs: config.photoDeadlineMs ?? 9000 });
+    const merged = mergeTiles(scan.done.map((d) => ({ photo: d.photo, box: photos[d.photo].tiles[d.n].box, items: d.result.items, unclear: d.result.unclear })));
+    const problems = scan.done.map((d) => d.result.photoProblem).filter(Boolean);
+    const payload = tidyAI({
+      items: merged.items, unclear: merged.unclear,
+      photoProblem: merged.items.length ? "" : problems[0] || "",
+      tiles: { read: scan.done.length, total: scan.total },
+    });
+    const usage = scan.done.reduce((u, d) => ({ input_tokens: u.input_tokens + (d.result.usage?.input_tokens || 0), output_tokens: u.output_tokens + (d.result.usage?.output_tokens || 0) }), { input_tokens: 0, output_tokens: 0 });
+    writeLog({
+      type: "ai_request", step: "fridge_or_pantry_photo", provider: config.provider, model: scan.done[0].result.model,
+      latencyMs: Date.now() - started, imageFile,
+      request: detail({ photos: photos.length, tiles: tileCount, kb, note: "close-up tiles, sent in parallel", system: scan.done[0].result.request.system }),
+      output: detail({ ...payload, perTile: scan.done.map((d) => ({ photo: d.photo + 1, tile: d.n + 1, ms: d.ms, items: d.result.items.map((i) => i.name) })),
+        failed: scan.errors.map((e) => ({ photo: e.photo + 1, tile: e.n + 1, error: explainError(e.error) })), unfinished: scan.total - scan.done.length - scan.errors.length }),
+      confidence: "per item: high, medium or low (the model's own rating of what the item is, not a probability)",
+      usage,
+    });
+    sendJson(res, 200, { ...payload, model: scan.done[0].result.model });
+  } catch (error) {
+    const message = explainError(error);
+    writeLog({ type: "ai_error", step: "fridge_or_pantry_photo", provider: config.provider, model: config.photoModel || config.model, latencyMs: Date.now() - started, imageFile, error: message });
     console.error(`AI error: ${message}`);
     sendJson(res, 502, { error: friendlyError(error), detail: message });
   }
