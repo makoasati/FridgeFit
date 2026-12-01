@@ -70,6 +70,9 @@ function communityBadge(r, { long = false } = {}) {
       <button class="link" onclick="reportRecipe('${r.id}')">Report a problem</button></p>`;
   }
   const safety = long && c.safetyNote ? `<div class="notice">${icon("alert", "sm")} ${escapeHtml(c.safetyNote)}</div>` : "";
+  // Your own recipe with one of your allergens: it's yours, so it opens, but say why it's never suggested
+  const mineAllergens = c.mine ? (r.allergens || []).filter((a) => (state.prefs.allergies || []).includes(a)) : [];
+  if (long && mineAllergens.length) note += `<div class="notice warn">${icon("alert", "sm")} This has ${escapeHtml(mineAllergens.join(" and "))}, which ${mineAllergens.length === 1 ? "is" : "are"} in your allergies. FridgeFit won't suggest it to you or show it in your search${c.public ? ", but others can still find it" : ""}.</div>`;
   return `<span class="community-badge ${cls}">${icon(c.mine && !c.shared ? "user" : "book", "sm")}${escapeHtml(text)}</span>${note}${safety}`;
 }
 
@@ -104,37 +107,50 @@ screens.recipeAdd = () => {
   const real = BACKEND.mode === "real";
   const photos = s.photos || [];
   if (s.busy) {
-    const what = { link: "Reading the recipe on that page...", text: "Pulling the recipe out of your text...", photo: `Reading the recipe in your photo${photos.length > 1 ? "s" : ""}...` }[s.mode];
+    const what = { link: "Reading the recipe on that page...", text: "Pulling the recipe out of your text...", photo: `Reading the recipe in your photo${photos.length > 1 ? "s" : ""}...` }[s.reading || s.mode];
     return `<h2>Add a recipe</h2><div class="loading-card"><div class="spinner"></div><span>${what}</span></div>`;
   }
   const option = (mode, ic, title, hint, disabled) => `<button class="add-option" ${disabled ? "disabled" : ""} onclick="pickRecipeWay('${mode}')">
     <span class="option-icon">${icon(ic)}</span><span><b>${title}</b><small>${hint}</small></span><span class="chev">${icon("chev")}</span></button>`;
   const needsAI = "Needs the real AI";
+  const textBox = () => `<div class="edit-fields recipe-form">
+        <textarea id="recipeText" rows="8" placeholder="Paste the whole recipe page, or your own notes">${escapeHtml(s.text || "")}</textarea>
+        <button class="btn primary block" onclick="importRecipeText()">Read the recipe</button></div>`;
+  // Several screenshots of one recipe: pick them all at once, or add them one by one
+  const photoPicker = () => `
+        ${photos.length ? `<div class="photo-list small-text">${photos.map((p, n) => `<span class="chip selected">${n + 1}. ${escapeHtml(p.name)}
+          <button class="link" aria-label="Remove" onclick="removeRecipePhoto(${n})">×</button></span>`).join("")}</div>` : ""}
+        ${photos.length < MAX_RECIPE_PHOTOS ? `<label class="btn ghost block">${icon("camera")}${photos.length ? `Add more (${photos.length} of ${MAX_RECIPE_PHOTOS})` : "Choose screenshots or take photos"}<input type="file" accept="image/*" multiple hidden onchange="addRecipePhotos(this)"></label>` : ""}
+        ${photos.length ? `<button class="btn primary block" onclick="importRecipePhotos()">Read the recipe from ${photos.length} photo${photos.length === 1 ? "" : "s"}</button>` : ""}`;
   return `
     <h2>Add a recipe</h2>
     <p class="muted">Add a recipe you love. AI turns it into clear steps, and after a quick check it's shared with the FridgeFit community (no name shown). You can keep it private instead.</p>
     ${s.error ? `<div class="notice warn">${escapeHtml(s.error)}</div>` : ""}
-    ${option("link", "forward", "Paste a link", real ? "A recipe page on the web. Works for most recipe sites, not Instagram or TikTok." : needsAI, !real)}
+    ${option("link", "forward", "Paste a link", real ? "A recipe page on the web. If a site doesn't allow it (Allrecipes, Instagram, TikTok), we'll ask for its text or screenshots." : needsAI, !real)}
     ${s.mode === "link" ? `<form class="search" onsubmit="event.preventDefault(); importRecipeLink()">
         <input id="recipeLink" type="url" inputmode="url" placeholder="https://..." value="${escapeHtml(s.url || "")}">
         <button class="btn primary small" type="submit">Import</button></form>` : ""}
     ${option("text", "clipboard", "Paste the text", real ? "On the recipe page, select all and copy, then paste here. Ads and stories are fine." : needsAI, !real)}
-    ${s.mode === "text" ? `<div class="edit-fields recipe-form">
-        <textarea id="recipeText" rows="8" placeholder="Paste the whole recipe page, or your own notes">${escapeHtml(s.text || "")}</textarea>
-        <button class="btn primary block" onclick="importRecipeText()">Read the recipe</button></div>` : ""}
+    ${s.mode === "blocked" ? `<div class="notice blocked-link">
+        <b>${escapeHtml(s.blockedNote || "That site doesn't let apps open its recipe pages.")}</b>
+        No problem: <a href="${escapeHtml(s.blockedUrl)}" target="_blank" rel="noopener">open the recipe page</a>, then either paste its text or add screenshots of it below. We'll credit the original page.</div>
+        <h4 class="group-title">Paste the text</h4>
+        <p class="small-text muted">On the page, select all (Ctrl+A, or press and hold, then Select all on a phone), copy, and paste here.</p>
+        ${textBox()}
+        <h4 class="group-title">Or add screenshots</h4>
+        <p class="small-text muted">Up to ${MAX_RECIPE_PHOTOS}, in order: for example one of the ingredients and one or two of the steps.</p>
+        ${photoPicker()}` : ""}
+    ${s.mode === "text" ? textBox() : ""}
     ${option("photo", "camera", "Photos or screenshots", real ? `A cookbook page, a recipe card, or up to ${MAX_RECIPE_PHOTOS} screenshots of one recipe.` : needsAI, !real)}
-    ${s.mode === "photo" ? `
-        ${photos.length ? `<p class="small-text muted">${photos.length} photo${photos.length === 1 ? "" : "s"} added: ${photos.map((p) => escapeHtml(p.name)).join(", ")}
-          <button class="link" onclick="state.recipeImport.photos = []; render()">Clear</button></p>` : ""}
-        ${photos.length < MAX_RECIPE_PHOTOS ? `<label class="btn ghost block">${icon("camera")}${photos.length ? "Add another photo" : "Choose or take photos"}<input type="file" accept="image/*" multiple hidden onchange="addRecipePhotos(this)"></label>` : ""}
-        ${photos.length ? `<button class="btn primary block" onclick="importRecipePhotos()">Read the recipe</button>` : ""}` : ""}
+    ${s.mode === "photo" ? photoPicker() : ""}
     ${option("type", "pencil", "Type it in", "Name, ingredients and steps")}`;
 };
 
 function pickRecipeWay(mode) {
   log("Recipe", `Add a recipe → ${{ type: "Type it in", photo: "Photos or screenshots", link: "Paste a link", text: "Paste the text" }[mode]}`);
   if (mode === "type") return openRecipeForm({ origin: "typed" });
-  state.recipeImport = { ...state.recipeImport, mode, error: "" };
+  // Picking another way starts fresh: no credit to a link that wasn't used
+  state.recipeImport = { ...state.recipeImport, mode, error: "", blockedUrl: null };
   render();
   if (mode === "link") document.getElementById("recipeLink")?.focus();
   if (mode === "text") document.getElementById("recipeText")?.focus();
@@ -155,42 +171,58 @@ async function addRecipePhotos(input) {
   render();
 }
 
+function removeRecipePhoto(n) {
+  state.recipeImport.photos.splice(n, 1);
+  render();
+}
+
 async function importRecipePhotos() {
   const photos = state.recipeImport.photos || [];
   if (!photos.length) return;
-  await runRecipeImport({ images: photos.map((p) => ({ mediaType: p.mediaType, data: p.data })) }, "photo");
+  await runRecipeImport({ images: photos.map((p) => ({ mediaType: p.mediaType, data: p.data })), sourceUrl: state.recipeImport.blockedUrl || null }, "photo");
 }
 
 async function importRecipeText() {
   const text = (document.getElementById("recipeText")?.value || "").trim();
   state.recipeImport.text = text;
   if (text.length < 40) { state.recipeImport.error = "Paste the whole recipe: its ingredients and steps."; return render(); }
-  await runRecipeImport({ text }, "text");
+  await runRecipeImport({ text, sourceUrl: state.recipeImport.blockedUrl || null }, "text");
 }
 
 async function importRecipeLink() {
   const url = (document.getElementById("recipeLink")?.value || "").trim();
   if (!/^https?:\/\//i.test(url)) { state.recipeImport.url = url; state.recipeImport.error = "Paste the full link, starting with https://"; return render(); }
   state.recipeImport.url = url;
+  state.recipeImport.blockedUrl = null;
   await runRecipeImport({ url }, "link");
 }
 
 async function runRecipeImport(body, mode) {
-  state.recipeImport = { ...state.recipeImport, mode, busy: true, error: "" };
+  const screen = state.recipeImport.mode === "blocked" ? "blocked" : mode;      // stay on the blocked-link screen if that's where they are
+  state.recipeImport = { ...state.recipeImport, mode: screen, reading: mode, busy: true, error: "" };
   render();
   const started = Date.now();
   const what = { photo: `${(body.images || []).length} photo(s)`, text: "pasted text", link: "a link" }[mode];
   try {
     const res = await apiFetch("/api/recipe-import", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { pasteInstead: !!data.pasteInstead });
     log("AI", `Imported a recipe from ${what} in ${((Date.now() - started) / 1000).toFixed(1)}s (${data.model}): "${data.draft.name}", ${data.draft.ingredients.length} ingredients, ${data.draft.steps.length} steps. Opened for checking before saving.`);
     state.recipeImport.busy = false;
     openRecipeForm(data.draft);
   } catch (error) {
     log("AI", `Recipe import from ${what} failed: ${error.message}`);
+    // The site won't let apps read the page (or there's no recipe text in it): switch to pasting its text,
+    // with a link to open the page and the link kept as the credit
+    if (mode === "link" && error.pasteInstead) {
+      log("Recipe", "Link couldn't be read: offered Paste the text or screenshots");
+      state.recipeImport = { ...state.recipeImport, busy: false, mode: "blocked", error: "", blockedUrl: body.url, blockedNote: error.message, text: "", photos: [] };
+      render();
+      return;
+    }
     // A site that won't open its page: the other ways usually work, so point there
     const hint = mode === "link" && !/screenshot/i.test(error.message) ? " You can also paste the recipe's text or add screenshots." : "";
+    if (screen === "blocked") { state.recipeImport = { ...state.recipeImport, busy: false, error: error.message }; return render(); }
     state.recipeImport = { ...state.recipeImport, busy: false, error: error.message + hint };
     render();
   }

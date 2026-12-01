@@ -188,3 +188,14 @@ test("taste examples: picked cuisines first, never allergens, plus something dif
   assert.deepEqual(out.results.slice(0, 2).map((r) => out.recipes[r.recipeId].cuisine).sort(), ["Mexican", "Thai"], "spread across picked cuisines");
   assert.ok(names.filter((n) => ["tacos", "enchiladas", "green curry"].includes(n)).length === 2, "2 from picked cuisines, 2 others");
 });
+
+test("search says which matches allergies or dislikes hide, and finds saved recipes by name", () => {
+  const out = search(CATALOG, ctx({ prefs: { allergies: ["Peanuts"], dislikes: [] } }), "chicken");
+  assert.deepEqual(out.hidden, [{ id: "satay", name: "Peanut Chicken Satay", why: "contains Peanuts, which is in your allergies", mine: false }]);
+  assert.ok(!out.results.some((r) => r.recipeId === "satay"), "a hidden match is never a result");
+  const disliked = search(CATALOG, ctx({ prefs: { allergies: [], dislikes: ["Mushrooms"] } }), "pasta");
+  assert.match(disliked.hidden[0].why, /mushrooms, which you don't like/);
+  // Tonight leaves saved recipes out; searching for one by name still finds it
+  assert.deepEqual(search(CATALOG, ctx({ exclude: ["spinachSoup"] }), "spinach soup").results.map((r) => r.recipeId), ["spinachSoup"]);
+  assert.deepEqual(search(CATALOG, ctx(), "", "Spicy").hidden, [], "no note without search words");
+});

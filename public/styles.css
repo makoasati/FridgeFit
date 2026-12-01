@@ -819,3 +819,7 @@ label.btn { cursor: pointer; }
 .recipe-body > .recipe-social { margin: -2px 0 2px; }
 h2 + .recipe-social, .community-line + .recipe-social { margin: -4px 0 8px; }
 .saved-row small .recipe-social { margin-left: 4px; }
+.photo-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+.photo-list .chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.photo-list .chip .link { padding: 0 2px; font-size: 15px; line-height: 1; }
+.blocked-link a { font-weight: 600; }

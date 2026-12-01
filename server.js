@@ -484,6 +484,11 @@ async function fetchRecipePage(url) {
     if (addresses.some((a) => userRecipes.isPrivateAddress(a.address))) throw new Error("That link points to a private address.");
     const res = await fetch(current, { redirect: "manual", signal: AbortSignal.timeout(10_000), headers: { "User-Agent": "Mozilla/5.0 (compatible; FridgeFit recipe import)", Accept: "text/html" } });
     if (res.status >= 300 && res.status < 400 && res.headers.get("location")) { current = new URL(res.headers.get("location"), current).toString(); continue; }
+    // Big recipe sites (Allrecipes and its sister sites, for example) refuse requests from cloud servers.
+    // That's their choice, so we don't try to get around it: the app asks the person to paste the text.
+    if ([401, 402, 403, 429, 451, 503].includes(res.status)) {
+      throw Object.assign(new Error(`${new URL(current).hostname.replace(/^www\./, "")} doesn't let apps open its recipe pages.`), { pasteInstead: true });
+    }
     if (!res.ok) throw new Error(`The website wouldn't open the page (error ${res.status}). Try a screenshot of the recipe instead.`);
     if (!/text\/html|application\/xhtml/i.test(res.headers.get("content-type") || "")) throw new Error("That link isn't a web page.");
     const reader = res.body.getReader();
@@ -513,12 +518,14 @@ async function handleRecipeImport(req, res) {
       const page = await fetchRecipePage(String(body.url).trim().slice(0, 1000));
       sourceUrl = page.url;
       const { kind, text } = userRecipes.recipeTextFromHtml(page.html);
-      if (text.trim().length < 80) throw new Error("Couldn't find a recipe on that page. Try a screenshot of the recipe instead.");
+      if (text.trim().length < 80) throw Object.assign(new Error("Couldn't find a recipe on that page."), { pasteInstead: true });
       source = { url: page.url, text, kind };
     } else if (typeof body.text === "string" && body.text.trim()) {
       const pasted = body.text.trim().slice(0, 40000);
       if (pasted.length < 40) throw new Error("That's too short to be a recipe. Paste the whole recipe, ingredients and steps.");
       source = { pasted, kind: "pasted" };
+      // Pasted after a link the site wouldn't open: keep the link as the credit
+      if (userRecipes.isWebUrl(body.sourceUrl)) sourceUrl = String(body.sourceUrl).slice(0, 500);
     } else {
       // Up to 5 photos or screenshots of one recipe (older app versions send one as mediaType + data)
       const list = Array.isArray(body.images) ? body.images : [{ mediaType: body.mediaType, data: body.data }];
@@ -526,10 +533,12 @@ async function handleRecipeImport(req, res) {
         .map((im) => ({ mediaType: im.mediaType, data: im.data }));
       if (!images.length) return sendJson(res, 400, { error: "Send a link, some text or a photo of the recipe." });
       source = { images };
+      // Screenshots of a page whose link the site wouldn't open: keep the link as the credit
+      if (userRecipes.isWebUrl(body.sourceUrl)) sourceUrl = String(body.sourceUrl).slice(0, 500);
     }
   } catch (error) {
-    writeLog({ type: "ai_error", step: "recipe_import", stage: "fetch", latencyMs: Date.now() - started, error: error.message });
-    return sendJson(res, 422, { error: error.message });
+    writeLog({ type: "ai_error", step: "recipe_import", stage: "fetch", latencyMs: Date.now() - started, error: error.message, pasteInstead: !!error.pasteInstead });
+    return sendJson(res, 422, { error: error.message, pasteInstead: !!error.pasteInstead });
   }
   try {
     const result = await importRecipe(source, config);
