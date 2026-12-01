@@ -67,3 +67,29 @@ test("rating from the email fills an empty rating only, and stopping turns email
   assert.equal((await remindersDue(store)).length, 0);
   await updateMeal(store, user, id2, { skipFollowUp: true });
 });
+
+test("no email for a meal evaluated in the app; an email rating shows up in the app's follow-up", async () => {
+  const { stillNeedsReminder, history } = await import("../lib/user-data.js");
+  const store = createStore({ env: {}, file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ff-")), "db.json") });
+  const user = { id: "u2", email: "u2@example.com" };
+  await saveProfile(store, user, { prefs: {} });
+  const yesterday = new Date(Date.now() - 20 * H).toISOString();
+  const add = async (name) => { const { id } = await addMeal(store, user, { recipeId: name, recipeName: name }); await store.update("meals", { id }, { cooked_at: yesterday }); return id; };
+
+  const followedUp = await add("followed-up");
+  assert.equal(await stillNeedsReminder(store, followedUp), true);
+  await updateMeal(store, user, followedUp, { rating: 5, followUp: { taste: "Loved it" } });   // the in-app follow-up
+  assert.equal(await stillNeedsReminder(store, followedUp), false);
+  assert.equal((await remindersDue(store)).length, 0);
+
+  const dismissed = await add("dismissed");
+  await updateMeal(store, user, dismissed, { skipFollowUp: true });                         // "Not now" in the app
+  assert.equal((await remindersDue(store)).length, 0);
+
+  const emailed = await add("emailed");
+  await rateFromEmail(store, { userId: "u2", mealId: emailed, stars: 4 });
+  assert.equal((await remindersDue(store)).length, 0);
+  const h = await history(store, user, {});
+  assert.equal(h.pendingFollowUp.id, emailed);
+  assert.equal(h.pendingFollowUp.rating, 4);
+});

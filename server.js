@@ -19,7 +19,7 @@ import {
   loadMe, saveProfile, syncInventory, syncMarks, logEvent, chargeAI, deleteUserData, addMeal, updateMeal, history,
   gmailAccess, requestGmail, listGmailRequests, decideGmail,
   listSenders, addSender, removeSender, senderMap, verifySender, seenMessageIds, markSeen, getSetting, setSetting, learningMetrics, saveShopping,
-  remindersDue, markReminded, rateFromEmail, stopReminders,
+  remindersDue, stillNeedsReminder, markReminded, rateFromEmail, stopReminders,
 } from "./lib/user-data.js";
 import { reminderContent, mimeMessage, base64url } from "./lib/reminders.js";
 import * as rank from "./lib/rank.js";
@@ -1292,6 +1292,7 @@ async function runReminders(req, { dryRun = false } = {}) {
   const exp = Date.now() + REMINDER_LINK_DAYS * 864e5;
   let sent = 0, failed = 0;
   for (const { meal, email } of due) {
+    if (!(await stillNeedsReminder(store, meal.id))) continue;   // rated or followed up in the app meanwhile
     const rateToken = encodeURIComponent(seal({ k: "rate", u: meal.user_id, m: meal.id, exp }));
     const stopToken = encodeURIComponent(seal({ k: "stop", u: meal.user_id, exp: Date.now() + 365 * 864e5 }));
     const content = reminderContent({

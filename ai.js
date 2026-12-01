@@ -79,7 +79,7 @@ Choose exactly 3 different recipes from the catalog, best first, and return them
 - Never choose a recipe that contains one of the user's allergies or a disliked ingredient, or that breaks their dietary needs (preferences.diets, for example vegetarian or halal). Low-carb is a preference: lean away from pasta, rice, bread and potatoes.
 - Prefer recipes that use the perishables closest to going bad (urgency: urgent, then soon, then week, then long).
 - Prefer recipes the user can make with what they have. A recipe that needs something they would have to buy should rank lower.
-- Mind their weekly food budget (preferences.budget). On "Under $50 / week", avoid recipes that need pricey things they'd have to buy (meat, fish, cheese, nuts, wine). On "$100+ / week", a recipe with a few things to buy is fine.
+- Their weekly food budget (preferences.budget) is a light preference: on "Under $50 / week", when two recipes are otherwise close, lean toward the one with fewer pricey things to buy (meat, fish, cheese, nuts).
 - Respect the time they have tonight and their cooking skill.
 - Lean toward the cuisines they picked, dishes like the ones they said Yes to, and dishes like the meals they rated highly. Steer away from ones like meals they rated low.
 - Suit the time of day in tonight.meal: breakfast dishes in the morning (eggs, pancakes, porridge, toast), a main dish for lunch, the afternoon or dinner, something quick and light late at night. A dessert or side isn't a meal on its own.

@@ -193,9 +193,10 @@ test("a tight budget pushes down recipes with pricey things to buy; a big one ea
   const { budgetCost, score } = await import("../lib/rank.js");
   const toBuy = [{ name: "Beef Brisket", canonical: "beef" }, { name: "Carrots", canonical: "carrot" }];
   assert.equal(budgetCost(toBuy, null), 0);
-  assert.equal(budgetCost(toBuy, "Under $50 / week"), 2 * 1 + 1 * 1.5);
-  assert.equal(budgetCost(toBuy, "$50–$100 / week"), 2 * 0.25 + 0.5);   // old saved dash still counts
+  assert.equal(budgetCost(toBuy, "Under $50 / week"), 2 * 0.5 + 1 * 0.5);
+  assert.equal(budgetCost(toBuy, "$50–$100 / week"), 0);   // old saved dash still matches; middle budget is neutral
   assert.ok(budgetCost(toBuy, "$100+ / week") < 0);
+  assert.ok(budgetCost(toBuy, "Under $50 / week") < 1.5 * toBuy.length, "lighter than the base cost of buying");
   const stew = CATALOG.find((r) => r.id === "stew");
   const inv = prepareInventory(INVENTORY);
   const m = matchRecipe(stew, inv);
