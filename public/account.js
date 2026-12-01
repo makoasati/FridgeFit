@@ -140,10 +140,10 @@ screens.signIn = () => {
     <div class="welcome sign-in">
       <div class="welcome-hero"></div>
       <h1>Cook what you have, before it goes bad.</h1>
-      <p class="lead">Recipe suggestions built from your groceries, ranked by what needs using first. Sign in so your groceries, tastes and meals are saved.</p>
+      <p class="lead">Recipes from your groceries, soonest-to-spoil first.</p>
       <div class="demo-card">
         <b>Just looking?</b>
-        <span>Try the full app with no sign-in. A sample receipt and fridge photo are included.</span>
+        <span>Try the full app without signing in, using a sample receipt and fridge photo.</span>
         <button class="btn primary block" onclick="startDemo()" ${ACCOUNT.demoBusy ? "disabled" : ""}>${ACCOUNT.demoBusy ? "Starting the demo..." : "Try the demo"}</button>
       </div>
       <a class="btn google block" href="/auth/signin/google">

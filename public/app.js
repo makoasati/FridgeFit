@@ -668,7 +668,7 @@ screens.welcome = () => `
   <div class="welcome">
     <div class="welcome-hero"></div>
     <h1>Cook what you have, before it goes bad.</h1>
-    <p class="lead">Recipes you'll actually want to make from what you already have, ranked by what needs using first.</p>
+    <p class="lead">Recipes from your groceries, soonest-to-spoil first.</p>
     <h3 class="section-label">Before we start</h3>
     ${expectationCard("both")}
     <p class="muted center small-text">Setup takes about 2 minutes and only happens once.</p>
