@@ -1132,7 +1132,7 @@ screens.home = () => {
     ${useSoonStrip()}
     <div class="chips filter-chips">${chips}</div>
     <div class="list-head">
-      <div><h3>${escapeHtml(h.title)}</h3>${(() => { const sub = h.sort && h.sort !== "best" ? SORTS[h.sort].desc : h.subtitle; return sub ? `<p class="muted small-text">${escapeHtml(sub)}</p>` : ""; })()}</div>
+      <div><h3>${escapeHtml(h.title)}</h3>${(() => { const sub = h.sort && h.sort !== "best" ? SORTS[h.sort].desc : h.subtitle; return sub ? `<p class="muted small-text">${escapeHtml(sub)}</p>` : ""; })()}${hiddenMatchesNote(h)}</div>
       ${h.mode !== "tonight" ? `<button class="link" onclick="backToTonight()">Back to tonight</button>` : ""}
     </div>
     ${h.list.length > 1 && !h.loading ? `<div class="sort-row"><span class="small-text muted">Sort</span><div class="chips filter-chips">${Object.entries(SORTS).map(([k, s]) => chip(s.label, (h.sort || "best") === k, `setSort('${k}')`, "filter")).join("")}</div></div>` : ""}
@@ -2116,9 +2116,12 @@ async function applySearch(action) {
       Object.assign(h, { loading: true, error: null, mode: "search", title: `Searching ${label}...`, subtitle: "" });
       render({ scrollTop: true });
       try {
-        results = (await recipeRequest("/api/recipes/search", { query: h.query, chip: h.chip })).results || [];
+        const data = await recipeRequest("/api/recipes/search", { query: h.query, chip: h.chip });
+        results = data.results || [];
+        h.hidden = data.hidden || [];
       } catch (error) {
         results = [];
+        h.hidden = [];
         h.error = "Couldn't search right now. Check your connection and try again.";
       }
       if (ticket !== state.searchTicket) return;
@@ -2136,6 +2139,21 @@ async function applySearch(action) {
     });
   }
   render({ scrollTop: true });
+}
+
+// Search matches that the person's allergies, diet or dislikes keep out of the results, and why.
+// Their own recipes can be opened anyway (they added it); anyone else's can't.
+function hiddenMatchesNote(h) {
+  if (h.mode !== "search" || !(h.hidden || []).length) return "";
+  return `<div class="notice warn small-text">${h.hidden.map((x) => `Not shown: <b>${escapeHtml(x.name)}</b> ${escapeHtml(x.why)}.${x.mine
+    ? ` <button class="link" onclick="openHiddenRecipe('${x.id}')">Open your recipe anyway</button>` : ""}`).join("<br>")}</div>`;
+}
+
+// Hidden matches aren't loaded with the results: fetch the recipe by id, then open it
+async function openHiddenRecipe(id) {
+  await loadRecipesById([id]);
+  if (recipeById(id)) openRecipe(id);
+  else toast("Couldn't open that recipe. Try again in a moment.");
 }
 
 function openRecipe(id) {

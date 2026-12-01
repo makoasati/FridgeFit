@@ -533,6 +533,8 @@ async function handleRecipeImport(req, res) {
         .map((im) => ({ mediaType: im.mediaType, data: im.data }));
       if (!images.length) return sendJson(res, 400, { error: "Send a link, some text or a photo of the recipe." });
       source = { images };
+      // Screenshots of a page whose link the site wouldn't open: keep the link as the credit
+      if (userRecipes.isWebUrl(body.sourceUrl)) sourceUrl = String(body.sourceUrl).slice(0, 500);
     }
   } catch (error) {
     writeLog({ type: "ai_error", step: "recipe_import", stage: "fetch", latencyMs: Date.now() - started, error: error.message, pasteInstead: !!error.pasteInstead });
