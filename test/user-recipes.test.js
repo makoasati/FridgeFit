@@ -12,6 +12,11 @@ test("ingredient lines split into amount and food", () => {
   assert.deepEqual(R.splitIngredientLine("2 tins of chopped tomatoes"), { qty: "2 tins", name: "chopped tomatoes" });
   assert.deepEqual(R.splitIngredientLine("Black pepper to taste"), { qty: "to taste", name: "Black pepper" });
   assert.equal(R.splitIngredientLine("   "), null);
+  // A can or pack size in brackets stays with the amount (it used to swallow the food's name)
+  assert.deepEqual(R.splitIngredientLine("2 cans (15 oz) chickpeas, drained"), { qty: "2 cans (15 oz)", name: "chickpeas, drained" });
+  assert.deepEqual(R.splitIngredientLine("1 (14 oz) can diced tomatoes"), { qty: "1 can (14 oz)", name: "diced tomatoes" });
+  assert.deepEqual(R.splitIngredientLine("2 (6 oz) salmon fillets"), { qty: "2 (6 oz)", name: "salmon fillets" });
+  assert.deepEqual(R.splitIngredientLine("Salt (optional)"), { qty: "", name: "Salt (optional)" });
 });
 
 test("a saved recipe gets allergens, pantry flags and keys from the shared food rules", () => {
@@ -57,13 +62,74 @@ test("'tested' counts other people who rated it 4 or 5, once each, never the aut
   ];
   assert.deepEqual(R.testedCounts(meals, authors), { "u-1": 2 });
   const row = R.toCatalogRow({ id: "u-1", user_id: "author", name: "X", shared: true }, "someone", 3);
-  assert.deepEqual(row.community, { mine: false, shared: true, testedBy: 3, tested: true, origin: "typed" });
+  assert.deepEqual(row.community, { mine: false, shared: true, testedBy: 3, tested: true, origin: "typed", safetyNote: null });
   assert.equal(row.user_id, undefined, "the author's id isn't passed on");
 });
 
-test("people see their own recipes and everyone's shared ones, not others' private ones", () => {
-  const rows = [{ id: "1", user_id: "me", shared: false }, { id: "2", user_id: "you", shared: true }, { id: "3", user_id: "you", shared: false }];
-  assert.deepEqual(R.visibleTo(rows, "me").map((r) => r.id), ["1", "2"]);
+test("people see their own recipes and everyone's public ones: shared, passed the AI check, not hidden", () => {
+  const rows = [
+    { id: "1", user_id: "me", shared: false },
+    { id: "2", user_id: "you", shared: true, review_status: "ok" },
+    { id: "3", user_id: "you", shared: false, review_status: "ok" },
+    { id: "4", user_id: "you", shared: true, review_status: "rejected" },
+    { id: "5", user_id: "you", shared: true, review_status: "unchecked" },
+    { id: "6", user_id: "you", shared: true, review_status: "ok", hidden: true },
+    { id: "7", user_id: "me", shared: true, review_status: "rejected" },
+  ];
+  assert.deepEqual(R.visibleTo(rows, "me").map((r) => r.id), ["1", "2", "7"]);
+});
+
+test("only the author sees how the AI check went; everyone sees the safety note", () => {
+  const row = { id: "u-2", user_id: "author", name: "Rare burger", shared: true, review_status: "rejected", review_note: "Missing steps.", safety_note: "Cook to 160°F.", duplicate_of: "mdb-9" };
+  const mine = R.toCatalogRow(row, "author").community;
+  assert.equal(mine.review, "rejected");
+  assert.equal(mine.reviewNote, "Missing steps.");
+  assert.equal(mine.duplicateOf, "mdb-9");
+  assert.equal(mine.public, false);
+  const theirs = R.toCatalogRow({ ...row, review_status: "ok" }, "someone").community;
+  assert.equal(theirs.safetyNote, "Cook to 160°F.");
+  assert.equal(theirs.reviewNote, undefined);
+  assert.equal(theirs.review, undefined);
+});
+
+test("pasted text is its own origin", () => {
+  assert.equal(R.normalizeRecipe({ name: "x", ingredients: ["y"], steps: ["z"], origin: "text" }).recipe.origin, "text");
+});
+
+test("duplicate candidates: same name or mostly the same ingredients, best first", () => {
+  const ing = (...names) => names.map((name) => ({ name, canonical: name.toLowerCase() }));
+  const catalog = [
+    { id: "a", name: "Chicken Tikka Masala", ingredients: ing("Chicken", "Yogurt", "Tomato", "Cream") },
+    { id: "b", name: "Beef Stew", ingredients: ing("Beef", "Carrot", "Potato") },
+    { id: "c", name: "Butter chicken", ingredients: ing("Chicken", "Yogurt", "Tomato", "Butter") },
+    { id: "self", name: "Chicken tikka masala", ingredients: ing("Chicken") },
+  ];
+  const mine = { name: "Easy chicken tikka masala", ingredients: ing("Chicken", "Yogurt", "Tomato", "Cream") };
+  const out = R.duplicateCandidates(mine, catalog, { exceptId: "self" });
+  assert.equal(out[0].id, "a");
+  assert.ok(!out.some((x) => x.id === "b"), "an unrelated recipe isn't a candidate");
+  assert.ok(!out.some((x) => x.id === "self"), "the recipe itself is skipped");
+  assert.deepEqual(out[0].ingredients, ["Chicken", "Yogurt", "Tomato", "Cream"]);
+});
+
+test("stats: saves count people, % would make again needs 3 answers and uses each cook's latest", () => {
+  const marks = [
+    { recipe_id: "r1", user_id: "a", mark: "saved" },
+    { recipe_id: "r1", user_id: "b", mark: "saved" },
+    { recipe_id: "r1", user_id: "c", mark: "rejected" },
+    { recipe_id: "r2", user_id: "a", mark: "saved" },
+  ];
+  const meals = [   // newest first
+    { recipe_id: "r1", user_id: "a", make_again: true },
+    { recipe_id: "r1", user_id: "a", make_again: false },
+    { recipe_id: "r1", user_id: "b", make_again: true },
+    { recipe_id: "r1", user_id: "c", make_again: false },
+    { recipe_id: "r1", user_id: "d", make_again: null },
+    { recipe_id: "r2", user_id: "b", make_again: true },
+  ];
+  const s = R.recipeStats(marks, meals);
+  assert.deepEqual(s.r1, { saves: 2, makeAgainYes: 2, makeAgainAnswers: 3, makeAgainPct: 67 });
+  assert.deepEqual(s.r2, { saves: 1, makeAgainYes: 1, makeAgainAnswers: 1, makeAgainPct: null }, "too few answers for a %");
 });
 
 test("recipe pages: schema.org Recipe data is used when the page has it", () => {

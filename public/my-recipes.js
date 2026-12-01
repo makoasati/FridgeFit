@@ -1,14 +1,18 @@
 /*
- * FridgeFit: recipes people add themselves (Cookbook → "Add a recipe").
- *   - Type it in, or import it: From a photo (cookbook page, card, screenshot) or From a link. The AI copies
- *     an import into the form (/api/recipe-import); the person checks and edits it, then saves.
- *   - Private by default. "Share with the FridgeFit community" makes it visible to everyone else in search
- *     and "Show similar", marked "Community · untested" until 3 other people cook it and rate it 4 or 5.
+ * FridgeFit: recipes people add themselves (Cookbook → "Add a recipe"), and the numbers on every recipe.
+ *   - Paste a link, paste the text (select all on a recipe page), add photos or screenshots (up to 5), or
+ *     type it in. The AI copies an import into the form (/api/recipe-import) as clear steps; the person
+ *     checks and edits it, then saves.
+ *   - "Share with the FridgeFit community" is on by default. A shared recipe goes public once the AI check
+ *     passes (real, complete, safe, not offensive, not a duplicate); then everyone can get it in tonight's
+ *     picks, search and "Show similar", with the "Added by community" badge. Others can report it.
+ *   - Every recipe shows "N saves · N% would make again" (the % once 3 people have answered at wrap-up).
  *   - Saved on the server (/api/my-recipes, table user_recipes: see lib/user-recipes.js).
  * Needs the live app (a server). Uses resizeImage() from scan.js and the shared helpers in app.js.
  */
 
 const myRecipes = { ids: [], status: "idle", error: "" };     // status: idle | loading | ready | notSetUp | error
+const MAX_RECIPE_PHOTOS = 5;
 
 async function loadMyRecipes(force = false) {
   if (!BACKEND.available || (myRecipes.status === "loading") || (myRecipes.status === "ready" && !force)) return;
@@ -24,19 +28,49 @@ async function loadMyRecipes(force = false) {
   if (state.screen === "saved") render();
 }
 
-/* The little sign on a recipe someone added. Catalog recipes get nothing. */
+/* "128 saves · 92% would make again" on every recipe, once there's something to show */
+function recipeStatsLine(r, { long = false } = {}) {
+  const s = r && r.stats;
+  if (!s) return "";
+  const parts = [];
+  if (s.saves) parts.push(`${icon("bookmark", "sm")}${s.saves} save${s.saves === 1 ? "" : "s"}`);
+  if (s.makeAgainPct != null) parts.push(`${s.makeAgainPct}% would make again`);
+  else if (long && s.makeAgainAnswers) parts.push(`${s.makeAgainAnswers} cook${s.makeAgainAnswers === 1 ? "" : "s"} answered "make again?" so far`);
+  if (!parts.length) return "";
+  const title = s.makeAgainPct != null ? `${s.makeAgainYes} of ${s.makeAgainAnswers} cooks would make it again` : "People who saved it to their cookbook";
+  return `<span class="recipe-social" title="${title}">${parts.join(" · ")}</span>`;
+}
+
+/* The sign on a recipe someone added. Catalog recipes get nothing. */
 function communityBadge(r, { long = false } = {}) {
   const c = r && r.community;
   if (!c) return "";
-  const tested = c.tested ? `tested by ${c.testedBy} cook${c.testedBy === 1 ? "" : "s"}` : "untested";
-  const text = c.mine ? (c.shared ? `Your recipe · shared · ${tested}` : "Your recipe · private") : `Community · ${tested}`;
-  const cls = c.mine && !c.shared ? "mine" : c.tested ? "tested" : "untested";
-  const note = !long ? "" : c.mine
-    ? (c.shared ? `<p class="muted small-text">Others can find it in search, marked "Community" and "untested" until 3 people cook it and rate it 4 or 5.</p>` : "")
-    : c.tested
-      ? `<p class="muted small-text">Added by someone in the FridgeFit community. ${c.testedBy} people cooked it and rated it 4 or 5.</p>`
-      : `<p class="muted small-text">Added by someone in the FridgeFit community and not tested yet: fewer than 3 people have cooked it and rated it 4 or 5. Check the steps and ingredients before you cook.</p>`;
-  return `<span class="community-badge ${cls}">${icon(c.mine && !c.shared ? "user" : "book", "sm")}${escapeHtml(text)}</span>${note}`;
+  let text;
+  let cls;
+  let note = "";
+  if (c.mine) {
+    const shareState = !c.shared ? "private"
+      : c.public ? "shared"
+      : c.hidden ? "hidden after reports"
+      : "not shared";
+    text = `Your recipe · ${shareState}`;
+    cls = c.public ? "tested" : c.shared ? "untested" : "mine";
+    if (long) {
+      if (c.public) note = `<p class="muted small-text">Everyone can get it in their picks and search, marked "Added by community". Your name isn't shown.</p>`;
+      else if (c.hidden) note = `<div class="notice warn">Other cooks reported this recipe, so it's hidden from the community while we take a look.</div>`;
+      else if (c.shared && c.reviewNote) {
+        const dup = c.duplicateOf && recipeById(c.duplicateOf);
+        note = `<div class="notice warn">${escapeHtml(c.reviewNote)}${dup ? ` <button class="link" onclick="openRecipe('${c.duplicateOf}')">Open ${escapeHtml(dup.name)}</button>` : ""}</div>`;
+      }
+    }
+  } else {
+    text = "Added by community";
+    cls = "tested";
+    if (long) note = `<p class="muted small-text">Shared by someone in the FridgeFit community and checked by AI before it went up. Check the amounts as you cook.
+      <button class="link" onclick="reportRecipe('${r.id}')">Report a problem</button></p>`;
+  }
+  const safety = long && c.safetyNote ? `<div class="notice">${icon("alert", "sm")} ${escapeHtml(c.safetyNote)}</div>` : "";
+  return `<span class="community-badge ${cls}">${icon(c.mine && !c.shared ? "user" : "book", "sm")}${escapeHtml(text)}</span>${note}${safety}`;
 }
 
 /* Cookbook: the "Add a recipe" button and the "My recipes" list */
@@ -51,7 +85,7 @@ function myRecipesSection() {
     : ids.map((id) => {
         const r = recipeById(id);
         return `<button class="saved-row" onclick="openRecipe('${id}')">${recipeThumb(r, "saved-emoji")}
-          <span><b>${escapeHtml(r.name)}</b><small>${communityBadge(r)}</small></span><span class="chev">${icon("chev")}</span></button>`;
+          <span><b>${escapeHtml(r.name)}</b><small>${communityBadge(r)} ${recipeStatsLine(r)}</small></span><span class="chev">${icon("chev")}</span></button>`;
       }).join("");
   return `
     <button class="btn primary block" onclick="startAddRecipe()">${icon("plus")}Add a recipe</button>
@@ -60,45 +94,78 @@ function myRecipesSection() {
 
 /* ---- Add a recipe: pick how ---- */
 function startAddRecipe() {
-  state.recipeImport = { mode: null, busy: false, error: "", url: "" };
+  state.recipeImport = { mode: null, busy: false, error: "", url: "", text: "", photos: [] };
   log("Recipe", "Cookbook: tapped Add a recipe");
   go("recipeAdd");
 }
 
 screens.recipeAdd = () => {
-  const s = state.recipeImport || { mode: null };
+  const s = state.recipeImport || { mode: null, photos: [] };
   const real = BACKEND.mode === "real";
+  const photos = s.photos || [];
   if (s.busy) {
-    return `<h2>Add a recipe</h2><div class="loading-card"><div class="spinner"></div><span>${s.mode === "link" ? "Reading the recipe on that page..." : "Reading the recipe in your photo..."}</span></div>`;
+    const what = { link: "Reading the recipe on that page...", text: "Pulling the recipe out of your text...", photo: `Reading the recipe in your photo${photos.length > 1 ? "s" : ""}...` }[s.mode];
+    return `<h2>Add a recipe</h2><div class="loading-card"><div class="spinner"></div><span>${what}</span></div>`;
   }
   const option = (mode, ic, title, hint, disabled) => `<button class="add-option" ${disabled ? "disabled" : ""} onclick="pickRecipeWay('${mode}')">
     <span class="option-icon">${icon(ic)}</span><span><b>${title}</b><small>${hint}</small></span><span class="chev">${icon("chev")}</span></button>`;
+  const needsAI = "Needs the real AI";
   return `
     <h2>Add a recipe</h2>
-    <p class="muted">Keep your own recipes next to the ones FridgeFit suggests. They're private unless you choose to share them.</p>
+    <p class="muted">Add a recipe you love. AI turns it into clear steps, and after a quick check it's shared with the FridgeFit community (no name shown). You can keep it private instead.</p>
     ${s.error ? `<div class="notice warn">${escapeHtml(s.error)}</div>` : ""}
-    ${option("type", "pencil", "Type it in", "Name, ingredients and steps")}
-    ${option("photo", "camera", "From a photo", real ? "A cookbook page, a recipe card or a screenshot. AI copies it for you to check." : "Needs the real AI", !real)}
-    ${s.mode === "photo" ? `<label class="btn ghost block">${icon("camera")}Choose or take a photo<input type="file" accept="image/*" hidden onchange="importRecipePhoto(this)"></label>` : ""}
-    ${option("link", "receipt", "From a link", real ? "A recipe page on the web. AI copies it for you to check." : "Needs the real AI", !real)}
+    ${option("link", "forward", "Paste a link", real ? "A recipe page on the web. Works for most recipe sites, not Instagram or TikTok." : needsAI, !real)}
     ${s.mode === "link" ? `<form class="search" onsubmit="event.preventDefault(); importRecipeLink()">
         <input id="recipeLink" type="url" inputmode="url" placeholder="https://..." value="${escapeHtml(s.url || "")}">
-        <button class="btn primary small" type="submit">Import</button></form>` : ""}`;
+        <button class="btn primary small" type="submit">Import</button></form>` : ""}
+    ${option("text", "clipboard", "Paste the text", real ? "On the recipe page, select all and copy, then paste here. Ads and stories are fine." : needsAI, !real)}
+    ${s.mode === "text" ? `<div class="edit-fields recipe-form">
+        <textarea id="recipeText" rows="8" placeholder="Paste the whole recipe page, or your own notes">${escapeHtml(s.text || "")}</textarea>
+        <button class="btn primary block" onclick="importRecipeText()">Read the recipe</button></div>` : ""}
+    ${option("photo", "camera", "Photos or screenshots", real ? `A cookbook page, a recipe card, or up to ${MAX_RECIPE_PHOTOS} screenshots of one recipe.` : needsAI, !real)}
+    ${s.mode === "photo" ? `
+        ${photos.length ? `<p class="small-text muted">${photos.length} photo${photos.length === 1 ? "" : "s"} added: ${photos.map((p) => escapeHtml(p.name)).join(", ")}
+          <button class="link" onclick="state.recipeImport.photos = []; render()">Clear</button></p>` : ""}
+        ${photos.length < MAX_RECIPE_PHOTOS ? `<label class="btn ghost block">${icon("camera")}${photos.length ? "Add another photo" : "Choose or take photos"}<input type="file" accept="image/*" multiple hidden onchange="addRecipePhotos(this)"></label>` : ""}
+        ${photos.length ? `<button class="btn primary block" onclick="importRecipePhotos()">Read the recipe</button>` : ""}` : ""}
+    ${option("type", "pencil", "Type it in", "Name, ingredients and steps")}`;
 };
 
 function pickRecipeWay(mode) {
-  log("Recipe", `Add a recipe → ${{ type: "Type it in", photo: "From a photo", link: "From a link" }[mode]}`);
+  log("Recipe", `Add a recipe → ${{ type: "Type it in", photo: "Photos or screenshots", link: "Paste a link", text: "Paste the text" }[mode]}`);
   if (mode === "type") return openRecipeForm({ origin: "typed" });
   state.recipeImport = { ...state.recipeImport, mode, error: "" };
   render();
   if (mode === "link") document.getElementById("recipeLink")?.focus();
+  if (mode === "text") document.getElementById("recipeText")?.focus();
 }
 
-async function importRecipePhoto(input) {
-  const file = input.files && input.files[0];
-  if (!file) return;
-  const img = await resizeImage(file);
-  await runRecipeImport({ mediaType: img.mediaType, data: img.data }, "photo");
+// Several photos can be picked at once or one at a time; each is shrunk before it's sent
+async function addRecipePhotos(input) {
+  const files = [...(input.files || [])];
+  const s = state.recipeImport;
+  s.photos ||= [];
+  s.error = "";
+  for (const file of files) {
+    if (s.photos.length >= MAX_RECIPE_PHOTOS) { s.error = `Up to ${MAX_RECIPE_PHOTOS} photos per recipe.`; break; }
+    if (!/^image\//.test(file.type)) { s.error = `${file.name} isn't a photo.`; continue; }
+    const img = await resizeImage(file);
+    s.photos.push({ name: file.name || `Photo ${s.photos.length + 1}`, mediaType: img.mediaType, data: img.data });
+  }
+  render();
+}
+
+async function importRecipePhotos() {
+  const photos = state.recipeImport.photos || [];
+  if (!photos.length) return;
+  await runRecipeImport({ images: photos.map((p) => ({ mediaType: p.mediaType, data: p.data })) }, "photo");
+}
+
+async function importRecipeText() {
+  const text = (document.getElementById("recipeText")?.value || "").trim();
+  state.recipeImport.text = text;
+  if (text.length < 40) { state.recipeImport.error = "Paste the whole recipe: its ingredients and steps."; return render(); }
+  await runRecipeImport({ text }, "text");
 }
 
 async function importRecipeLink() {
@@ -112,29 +179,34 @@ async function runRecipeImport(body, mode) {
   state.recipeImport = { ...state.recipeImport, mode, busy: true, error: "" };
   render();
   const started = Date.now();
+  const what = { photo: `${(body.images || []).length} photo(s)`, text: "pasted text", link: "a link" }[mode];
   try {
     const res = await apiFetch("/api/recipe-import", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-    log("AI", `Imported a recipe from a ${mode} in ${((Date.now() - started) / 1000).toFixed(1)}s (${data.model}): "${data.draft.name}", ${data.draft.ingredients.length} ingredients, ${data.draft.steps.length} steps. Opened for checking before saving.`);
+    log("AI", `Imported a recipe from ${what} in ${((Date.now() - started) / 1000).toFixed(1)}s (${data.model}): "${data.draft.name}", ${data.draft.ingredients.length} ingredients, ${data.draft.steps.length} steps. Opened for checking before saving.`);
     state.recipeImport.busy = false;
     openRecipeForm(data.draft);
   } catch (error) {
-    log("AI", `Recipe import from a ${mode} failed: ${error.message}`);
-    state.recipeImport = { ...state.recipeImport, busy: false, error: error.message };
+    log("AI", `Recipe import from ${what} failed: ${error.message}`);
+    // A site that won't open its page: the other ways usually work, so point there
+    const hint = mode === "link" && !/screenshot/i.test(error.message) ? " You can also paste the recipe's text or add screenshots." : "";
+    state.recipeImport = { ...state.recipeImport, busy: false, error: error.message + hint };
     render();
   }
 }
 
 /* ---- The form: new, imported (filled in by the AI) or editing one of yours ---- */
 const lineFor = (i) => (!i.qty || i.qty === "to taste" ? (i.qty === "to taste" ? `${i.name}, to taste` : i.name) : `${i.qty} ${i.name}`);
+const canShare = () => !(BACKEND.user && BACKEND.user.demo);
 
 function openRecipeForm(d, id = null) {
   state.recipeDraft = {
     id, origin: d.origin || "typed", sourceUrl: d.sourceUrl || null, allergens: d.allergens || [],
     name: d.name || "", cuisine: d.cuisine || "", minutes: d.minutes || "", difficulty: d.difficulty || "", servings: d.servings || "",
     ingredients: (d.ingredients || []).map(lineFor).join("\n"), steps: (d.steps || []).join("\n"),
-    shared: !!d.shared, error: "", saving: false,
+    // New recipes are shared by default (after the AI check); an edit keeps what the person chose
+    shared: id ? !!d.shared : canShare(), error: "", saving: false,
   };
   go("recipeForm");
 }
@@ -157,9 +229,10 @@ function syncRecipeDraft() {
 screens.recipeForm = () => {
   const d = state.recipeDraft;
   const field = (k, label, attrs = "") => `<label>${label}<input id="rf-${k}" value="${escapeHtml(d[k])}" ${attrs}></label>`;
+  const from = { photo: "your photos", link: "your link", text: "the text you pasted" }[d.origin];
   return `
     <h2>${d.id ? "Edit your recipe" : d.origin === "typed" ? "Your recipe" : "Check the recipe"}</h2>
-    ${d.origin !== "typed" && !d.id ? `<div class="notice">AI copied this from your ${d.origin === "photo" ? "photo" : "link"}. Check it before saving, especially the amounts.</div>` : ""}
+    ${from && !d.id ? `<div class="notice">AI copied this from ${from} and turned it into clear steps. Check it before saving, especially the amounts.</div>` : ""}
     ${d.sourceUrl ? `<p class="muted small-text">From <a href="${escapeHtml(d.sourceUrl)}" target="_blank" rel="noopener">${escapeHtml(new URL(d.sourceUrl).hostname)}</a></p>` : ""}
     ${d.error ? `<div class="notice warn">${escapeHtml(d.error)}</div>` : ""}
     <div class="edit-fields recipe-form">
@@ -175,10 +248,11 @@ screens.recipeForm = () => {
         <textarea id="rf-ingredients" rows="7" placeholder="2 cups rice&#10;1 onion, chopped&#10;Salt, to taste">${escapeHtml(d.ingredients)}</textarea></label>
       <label>Steps <span class="small-text muted">one per line</span>
         <textarea id="rf-steps" rows="7" placeholder="Rinse the rice.&#10;Fry the onion for 5 minutes.">${escapeHtml(d.steps)}</textarea></label>
-      <label class="check-row share-row"><input type="checkbox" id="rf-shared" ${d.shared ? "checked" : ""} onchange="syncRecipeDraft(); state.recipeDraft.shared = this.checked; render()">
-        <span><b>Share with the FridgeFit community</b><small>Others can find it in search, marked "Community · untested" until 3 people cook it and rate it 4 or 5. Your name isn't shown.</small></span></label>
+      ${canShare() ? `<label class="check-row share-row"><input type="checkbox" id="rf-shared" ${d.shared ? "checked" : ""} onchange="syncRecipeDraft(); state.recipeDraft.shared = this.checked; render()">
+        <span><b>Share with the FridgeFit community</b><small>After a quick AI check (a complete, safe recipe that isn't already here), others can get it in their picks and search, marked "Added by community". Your name isn't shown.</small></span></label>`
+        : `<p class="muted small-text">Demo accounts keep their recipes private. Sign in with your own account to share.</p>`}
     </div>
-    <button class="btn primary block" onclick="saveMyRecipe()" ${d.saving ? "disabled" : ""}>${d.saving ? "Saving..." : "Save recipe"}</button>
+    <button class="btn primary block" onclick="saveMyRecipe()" ${d.saving ? "disabled" : ""}>${d.saving ? (d.shared ? "Checking and saving..." : "Saving...") : d.shared ? "Save and share" : "Save recipe"}</button>
     ${d.id ? `<button class="btn ghost block danger-text" onclick="deleteMyRecipe('${d.id}')">Delete recipe</button>` : ""}`;
 };
 
@@ -200,8 +274,21 @@ async function saveMyRecipe() {
     rememberRecipes(data.recipes);
     if (!myRecipes.ids.includes(data.id)) myRecipes.ids.unshift(data.id);
     if (myRecipes.status !== "ready") myRecipes.status = "ready";
-    log("Recipe", `${d.id ? "Updated" : "Added"} your recipe "${d.name.trim()}" (${d.origin === "typed" ? "typed in" : `imported from a ${d.origin}`}, ${d.shared && !data.sharedBlocked ? "shared with the community" : "private"})`);
+    const review = data.review || {};
+    const how = d.origin === "typed" ? "typed in" : d.origin === "text" ? "from pasted text" : `imported from a ${d.origin}`;
+    const shared = !d.shared || data.sharedBlocked ? "private"
+      : review.status === "ok" ? `shared with the community${review.safetyNote ? `, with a safety note: "${review.safetyNote}"` : ""}`
+      : `not shared, AI check ${review.status}: "${review.note || ""}"`;
+    log("Recipe", `${d.id ? "Updated" : "Added"} your recipe "${d.name.trim()}" (${how}, ${shared})`);
     if (data.sharedBlocked) toast("Demo accounts can't share recipes. Saved as private.");
+    else if (d.shared && review.status === "ok") toast("Saved and shared with the community.");
+    else if (d.shared && review.duplicateOf) {
+      // Already in FridgeFit: save that one for them, so it's in their cookbook either way
+      if (!state.saved.includes(review.duplicateOf.id)) state.saved.push(review.duplicateOf.id);
+      log("Recipe", `AI check: same dish as "${review.duplicateOf.name}", saved that one to the cookbook`);
+      toast(`"${review.duplicateOf.name}" is already in FridgeFit, so we saved it to your cookbook. Yours stays private.`);
+    } else if (d.shared) toast("Saved, but not shared yet. See the note on the recipe.");
+    else toast("Saved.");
     state.recipeDraft = null;
     state.recipeFrom = "saved";
     openRecipe(data.id);
@@ -225,4 +312,60 @@ async function deleteMyRecipe(id) {
   } catch (error) {
     toast(error.message);
   }
+}
+
+/* ---- Report a community recipe (3 reports from different people hide it until an admin looks) ---- */
+async function reportRecipe(id) {
+  const r = recipeById(id);
+  const reason = prompt(`What's wrong with "${r ? r.name : "this recipe"}"? For example: unsafe, steps missing, offensive.`);
+  if (reason === null) return;
+  try {
+    const res = await apiFetch("/api/recipe-report", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, reason }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    log("Feedback", `Reported the community recipe "${r ? r.name : id}"${reason ? `: "${reason}"` : ""}`);
+    toast("Thanks. We'll take a look.");
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+/* ---- Admin: community recipes, how the AI check went, reports, hide or show ---- */
+const COMMUNITY_ADMIN = { list: null, error: "", busy: false, loading: false };
+
+async function loadCommunityAdmin(body = null) {
+  COMMUNITY_ADMIN.loading = true;
+  try {
+    const res = await apiFetch("/api/admin/community", body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    Object.assign(COMMUNITY_ADMIN, { list: data.recipes, error: "" });
+  } catch (error) {
+    COMMUNITY_ADMIN.error = error.message;
+  }
+  COMMUNITY_ADMIN.loading = false;
+  COMMUNITY_ADMIN.busy = false;
+  if (state.screen === "admin") render();
+}
+
+function setCommunityHidden(id, hidden) {
+  COMMUNITY_ADMIN.busy = true;
+  render();
+  loadCommunityAdmin({ id, hidden });
+}
+
+function communityAdminCard() {
+  if (COMMUNITY_ADMIN.list == null && !COMMUNITY_ADMIN.error && !COMMUNITY_ADMIN.loading) loadCommunityAdmin();
+  const L = COMMUNITY_ADMIN.list || [];
+  const label = (r) => r.hidden ? "Hidden" : r.public ? "Public" : r.review === "rejected" ? "Rejected by AI check" : "Not checked yet";
+  return `
+    <h3 class="section-label">Community recipes</h3>
+    ${COMMUNITY_ADMIN.error ? `<div class="notice warn">${escapeHtml(COMMUNITY_ADMIN.error)}</div>`
+      : COMMUNITY_ADMIN.list == null ? `<div class="loading-card small"><div class="spinner"></div><span>Loading...</span></div>`
+      : !L.length ? `<div class="notice">No one has shared a recipe yet.</div>`
+      : L.map((r) => `<div class="admin-row">
+          <div><b>${escapeHtml(r.name)}</b>
+            <small class="muted">${label(r)} · ${r.saves} save${r.saves === 1 ? "" : "s"}${r.reports.length ? ` · ${r.reports.length} report${r.reports.length === 1 ? "" : "s"}: ${escapeHtml(r.reports.join("; "))}` : ""}${r.reviewNote ? ` · ${escapeHtml(r.reviewNote)}` : ""}${r.safetyNote ? ` · Safety note: ${escapeHtml(r.safetyNote)}` : ""}</small></div>
+          ${r.review === "ok" ? `<button class="btn ${r.hidden ? "primary" : "ghost"} small" onclick="setCommunityHidden('${r.id}', ${!r.hidden})" ${COMMUNITY_ADMIN.busy ? "disabled" : ""}>${r.hidden ? "Show" : "Hide"}</button>` : ""}
+        </div>`).join("")}`;
 }

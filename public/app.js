@@ -1323,6 +1323,7 @@ function recipeCard(entry) {
       <div class="recipe-body">
         <div class="recipe-name">${escapeHtml(r.name)}</div>
         ${r.community && typeof communityBadge === "function" ? communityBadge(r) : ""}
+        ${typeof recipeStatsLine === "function" ? recipeStatsLine(r) : ""}
         ${foodPoints(entry)}
         <div class="recipe-stats">${statBadges(r)}</div>
         ${meta ? `<div class="predicted">${meta}</div>` : ""}
@@ -1345,6 +1346,7 @@ screens.recipe = () => {
       : `<div class="recipe-hero">${cuisineLabel(r)}</div>`}
     <h2>${escapeHtml(r.name)}</h2>
     ${r.community && typeof communityBadge === "function" ? `<div class="community-line">${communityBadge(r, { long: true })}${r.community.mine ? `<button class="link" onclick="editMyRecipe('${id}')">Edit</button>` : ""}</div>` : ""}
+    ${typeof recipeStatsLine === "function" ? recipeStatsLine(r, { long: true }) : ""}
     <div style="margin-top:-6px">${foodPoints(listed || { recipeId: id, reason: r.reason }, 8)}</div>
     <div class="facts">
       <div><b>${(adaptedFor(id) || r).minutes} min</b><span>About</span></div>
@@ -1602,6 +1604,10 @@ screens.wrapUp = () => {
       <button class="btn ${c.saved ? "soft" : "primary"}" onclick="saveToCookbook()" ${c.saved ? "disabled" : ""}>${icon("book")}${c.saved ? "In cookbook" : w.cookbookButton}</button>
     </div>
     ${c.saved ? `<div class="notice ok">${w.cookbookSaved}</div>` : ""}
+    <div class="feedback-box make-again">
+      <h4>${w.makeAgainQuestion}</h4>
+      <div class="chips">${chip("Yes", c.makeAgain === true, "setMakeAgain(true)")}${chip("No", c.makeAgain === false, "setMakeAgain(false)")}</div>
+    </div>
     <div class="feedback-box">
       <h4>${w.processQuestion}</h4>
       <div class="chips">${w.processPrompts.map((p, n) => chip(p, c.process.includes(p), `toggleProcess(${n})`)).join("")}</div>
@@ -2688,6 +2694,17 @@ function updateCookbookEntry() {
   state.cookbook = state.cookbook.filter((e) => e.recipeId !== c.recipeId).concat(entry);
 }
 
+// "Would you make it again?" Saved on the meal as soon as it's tapped; it feeds "% would make again"
+function setMakeAgain(value) {
+  const c = state.cook;
+  const box = document.getElementById("processComment");
+  if (box) c.comment = box.value;
+  c.makeAgain = c.makeAgain === value ? null : value;
+  log("Feedback", `Would make "${recipeById(c.recipeId).name}" again: ${c.makeAgain == null ? "cleared" : c.makeAgain ? "Yes" : "No"}`);
+  if (c.makeAgain != null && c.mealId) patchMeal(c.mealId, { makeAgain: c.makeAgain }).then((ok) => { if (ok) c.makeAgainSent = c.makeAgain; });
+  render();
+}
+
 function toggleProcess(n) {
   const c = state.cook;
   const p = SIM.wrapUp.processPrompts[n];
@@ -2703,6 +2720,8 @@ function finishWrapUp() {
   log("Cooking", `Cooking outcome: completed with Done${c.photo ? ", photo added" : ", no photo"}${c.saved ? ", saved to cookbook" : ""}`);
   const notes = [c.process.join(", "), c.comment].filter(Boolean).join(". ");
   if (notes) patchMeal(c.mealId, { notes });
+  // Sent on its own, so a server without the make_again column still saves the notes
+  if (c.makeAgain != null && c.makeAgainSent !== c.makeAgain) patchMeal(c.mealId, { makeAgain: c.makeAgain });
   go("later");
 }
 

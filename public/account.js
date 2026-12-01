@@ -463,6 +463,7 @@ screens.admin = () => {
     ${L.requests.some((r) => r.status !== "requested") ? `<h3 class="section-label">Decided</h3>${L.requests.filter((r) => r.status !== "requested").map(row).join("")}` : ""}
     <p class="small-text muted">Removing someone here hides Gmail in their app. Also remove them from Google Cloud's test users to free the spot.</p>
     ${typeof inboxAdminCard === "function" ? inboxAdminCard() : ""}
+    ${typeof communityAdminCard === "function" ? communityAdminCard() : ""}
     ${metricsCard()}
     <button class="btn ghost block" onclick="go('account')">Back</button>`;
 };

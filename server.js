@@ -9,7 +9,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
-import { pickTonightRecipes, detectPhotoItems, readReceipt, suggestSwaps, recalibrateRecipe, importRecipe } from "./ai.js";
+import { pickTonightRecipes, detectPhotoItems, readReceipt, suggestSwaps, recalibrateRecipe, importRecipe, checkRecipe } from "./ai.js";
 import * as userRecipes from "./lib/user-recipes.js";
 import dns from "node:dns";
 import { createStore, supabaseConfigured } from "./lib/store.js";
@@ -254,6 +254,24 @@ async function loadGlobalStats() {
   return globalCache.stats;
 }
 
+// Saves and "% would make again" for every recipe (lib/user-recipes.js recipeStats), refreshed every
+// 2 minutes and right after someone answers. Only counts leave the server, never who saved or cooked.
+const statsCache = { stats: {}, at: 0 };
+async function loadRecipeStats(force = false) {
+  if (!store || (!force && Date.now() - statsCache.at < 120_000)) return statsCache.stats;
+  statsCache.at = Date.now();
+  let marks = [];
+  let meals = [];
+  try { marks = await store.select("recipe_marks", { mark: "saved" }, { columns: "recipe_id,user_id,mark", limit: 20000 }); }
+  catch (error) { writeLog({ type: "data_error", step: "recipe_stats_saves", error: error.message }); }
+  // make_again comes with migration 008; until it exists, saves still show
+  try { meals = await store.select("meals", {}, { columns: "recipe_id,user_id,make_again", order: "cooked_at", desc: true, limit: 20000 }); }
+  catch (error) { writeLog({ type: "data_error", step: "recipe_stats_make_again", error: error.message }); }
+  statsCache.stats = userRecipes.recipeStats(marks, meals);
+  return statsCache.stats;
+}
+const noStats = { saves: 0, makeAgainYes: 0, makeAgainAnswers: 0, makeAgainPct: null };
+
 // Rating guesses on cards (half everyone's rating for the recipe, half this person's for the cuisine)
 // Before there are any ratings, an early estimate from the setup answers (cuisines picked, Yes / No on examples).
 function withPredictions(payload, ctx) {
@@ -262,11 +280,12 @@ function withPredictions(payload, ctx) {
     r.predictedRating = predictRating(r, ctx.learned, ctx.global);
     r.ratingIsEarly = r.predictedRating == null;
     if (r.ratingIsEarly) r.predictedRating = earlyRating(r, ctx.prefs, ctx.tasteAnswers, covers);
+    r.stats = (ctx.stats || {})[r.id] || noStats;
   }
   return payload;
 }
 
-async function recipeRoute(req, res, job, { community = false } = {}) {
+async function recipeRoute(req, res, job, { community = true } = {}) {
   const user = requireUser(req, res);
   if (!user) return;
   try {
@@ -275,7 +294,8 @@ async function recipeRoute(req, res, job, { community = false } = {}) {
     if (!catalog.length) return sendJson(res, 503, { error: "The recipe catalog hasn't been imported yet (npm run import-recipes)." });
     const ctx = rankContext(body);
     ctx.global = await loadGlobalStats();
-    // Search, "Show similar", saved recipes and "My recipes" also see people's own recipes and shared community ones
+    ctx.stats = await loadRecipeStats();
+    // Everything but the taste quiz also sees the person's own recipes and public community ones
     const all = community ? catalog.concat(await communityFor(user)) : catalog;
     sendJson(res, 200, withPredictions(job(all, ctx, body, user), ctx));
   } catch (error) {
@@ -324,15 +344,113 @@ async function saveUserRecipe(req, res) {
       const [existing] = await store.select("user_recipes", { id });
       if (!existing || existing.user_id !== user.id) return sendJson(res, 404, { error: "That recipe isn't yours to edit." });
     }
-    const row = { ...recipe, id: id || `u-${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`, user_id: user.id };
+    const row = { ...recipe, id: id || `u-${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`, user_id: user.id,
+      review_status: "unchecked", review_note: null, safety_note: null, duplicate_of: null };
+    const ctx = rankContext(body);
+    // Shared recipes go public once the AI check passes. Private ones aren't checked.
+    let duplicate = null;
+    if (row.shared) {
+      const review = await reviewRecipe(req, user, row);
+      Object.assign(row, review.fields);
+      duplicate = review.duplicate;
+    }
     await store.upsert("user_recipes", [row], "id");
     const c = await loadCommunity(true);
-    writeLog({ type: "user_recipe", event: id ? "edited" : "added", origin: row.origin, shared: row.shared });
-    const ctx = rankContext(body);
-    const out = rank.byIds([userRecipes.toCatalogRow(row, user.id, c.tested[row.id] || 0)], ctx, [row.id]);
-    sendJson(res, 200, { id: row.id, recipes: out.recipes, sharedBlocked: !!(body.recipe && body.recipe.shared && !row.shared) });
+    writeLog({ type: "user_recipe", event: id ? "edited" : "added", origin: row.origin, shared: row.shared, review: row.review_status });
+    ctx.global = await loadGlobalStats();
+    ctx.stats = await loadRecipeStats();
+    const rows = [userRecipes.toCatalogRow(row, user.id, c.tested[row.id] || 0)];
+    if (duplicate) rows.push(duplicate);
+    const out = withPredictions(rank.byIds(rows, ctx, rows.map((r) => r.id)), ctx);
+    sendJson(res, 200, {
+      id: row.id, recipes: out.recipes, sharedBlocked: !!(body.recipe && body.recipe.shared && !row.shared),
+      review: { status: row.review_status, note: row.review_note, safetyNote: row.safety_note, duplicateOf: duplicate ? { id: duplicate.id, name: duplicate.name } : null },
+    });
   } catch (err) {
     writeLog({ type: "data_error", step: "save_user_recipe", error: err.message });
+    sendJson(res, 503, { error: NOT_SET_UP });
+  }
+}
+
+/* The AI check before a shared recipe goes public (ai.js checkRecipe). Returns the review columns to store,
+   and the existing recipe when it's a duplicate. If the check can't run (AI off, daily limit, an error),
+   the recipe is kept back as "unchecked" and the person can share it again later. */
+async function reviewRecipe(req, user, row) {
+  const unchecked = (note) => ({ fields: { review_status: "unchecked", review_note: note }, duplicate: null });
+  if (status(req).mode !== "real") return unchecked("The community check isn't available right now, so this stays private for now. Save it again later to share it.");
+  const usage = await chargeAI(store, user, dailyLimit(user));
+  if (!usage.allowed) return unchecked(`You've used today's ${usage.limit} AI requests, so the community check couldn't run. Save it again tomorrow to share it.`);
+  const config = readConfig();
+  const started = Date.now();
+  try {
+    const catalog = (await loadCatalog().catch(() => [])).concat((await loadCommunity()).rows.filter((r) => userRecipes.isPublic(r) && r.id !== row.id));
+    const existing = userRecipes.duplicateCandidates(row, catalog, { exceptId: row.id });
+    const result = await checkRecipe({ recipe: row, existing }, config);
+    const v = tidyAI(result.toolInput || {});
+    writeLog({ type: "ai_request", step: "recipe_check", provider: config.provider, model: result.model, latencyMs: Date.now() - started,
+      candidates: existing.length, request: detail(result.request), output: detail(v), usage: result.usage });
+    const reasons = Array.isArray(v.reasons) ? v.reasons : [];
+    const dupId = existing.some((e) => e.id === v.duplicateOf) ? v.duplicateOf : null;
+    if (v.verdict === "reject") {
+      const dupRow = dupId ? catalog.find((r) => r.id === dupId) : null;
+      const duplicate = dupRow ? (dupRow.user_id ? userRecipes.toCatalogRow(dupRow, user.id) : dupRow) : null;
+      const why = { not_a_recipe: "it doesn't look like a recipe", incomplete: "some amounts or steps are missing", unsafe: "it isn't safe to cook as written", inappropriate: "some of the wording can't be shared", duplicate: "it's already in FridgeFit" };
+      return {
+        fields: { review_status: "rejected", review_note: plainText(String(v.message || "")).slice(0, 300) || `Not shared: ${reasons.map((r) => why[r]).filter(Boolean).join(", ") || "it didn't pass the check"}.`, duplicate_of: duplicate ? duplicate.id : null },
+        duplicate,
+      };
+    }
+    return { fields: { review_status: "ok", review_note: null, safety_note: v.verdict === "publish_with_note" ? plainText(String(v.safetyNote || "")).slice(0, 300) || null : null }, duplicate: null };
+  } catch (error) {
+    const message = explainError(error);
+    writeLog({ type: "ai_error", step: "recipe_check", model: config.model, latencyMs: Date.now() - started, error: message });
+    return unchecked("The community check didn't work just now, so this stays private for now. Save it again to share it.");
+  }
+}
+
+// "Report" on someone else's community recipe. REPORTS_TO_HIDE reports from different people hide it.
+async function reportRecipe(req, res) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const body = await readBody(req);
+  const id = String(body.id || "");
+  try {
+    const [row] = await store.select("user_recipes", { id });
+    if (!row || row.user_id === user.id || !userRecipes.isPublic(row)) return sendJson(res, 404, { error: "That recipe can't be reported." });
+    await store.upsert("recipe_reports", [{ user_id: user.id, recipe_id: id, reason: String(body.reason || "").slice(0, 300) || null }], "user_id,recipe_id");
+    const reports = await store.select("recipe_reports", { recipe_id: id }, { columns: "user_id" });
+    const hide = reports.length >= userRecipes.REPORTS_TO_HIDE;
+    if (hide) await store.update("user_recipes", { id }, { hidden: true });
+    await loadCommunity(true);
+    writeLog({ type: "user_recipe", event: "reported", reports: reports.length, hidden: hide });
+    sendJson(res, 200, { ok: true, hidden: hide });
+  } catch (err) {
+    writeLog({ type: "data_error", step: "report_recipe", error: err.message });
+    sendJson(res, 503, { error: NOT_SET_UP });
+  }
+}
+
+// Admin: every shared recipe with how the check went and its reports; hide or show one
+async function adminCommunity(req, res) {
+  const body = req.method === "POST" ? await readBody(req) : null;
+  try {
+    if (body) {
+      const id = String(body.id || "");
+      await store.update("user_recipes", { id }, { hidden: !!body.hidden });
+      // Showing it again clears the reports, so it isn't hidden by the next one
+      if (!body.hidden) for (const r of await store.select("recipe_reports", { recipe_id: id })) await store.remove("recipe_reports", { user_id: r.user_id, recipe_id: id });
+      await loadCommunity(true);
+    }
+    const rows = await store.select("user_recipes", { shared: true }, { order: "created_at", desc: true, limit: 500 });
+    const reports = await store.select("recipe_reports", {}, { limit: 5000 }).catch(() => []);
+    const stats = await loadRecipeStats();
+    sendJson(res, 200, { recipes: rows.map((r) => ({
+      id: r.id, name: r.name, createdAt: r.created_at, review: r.review_status, reviewNote: r.review_note, safetyNote: r.safety_note,
+      hidden: !!r.hidden, public: userRecipes.isPublic(r), saves: (stats[r.id] || noStats).saves,
+      reports: reports.filter((x) => x.recipe_id === r.id).map((x) => x.reason || "(no reason)"),
+    })) });
+  } catch (err) {
+    writeLog({ type: "data_error", step: "admin_community", error: err.message });
     sendJson(res, 503, { error: NOT_SET_UP });
   }
 }
@@ -397,10 +515,17 @@ async function handleRecipeImport(req, res) {
       const { kind, text } = userRecipes.recipeTextFromHtml(page.html);
       if (text.trim().length < 80) throw new Error("Couldn't find a recipe on that page. Try a screenshot of the recipe instead.");
       source = { url: page.url, text, kind };
-    } else if (IMAGE_TYPES[body.mediaType] && typeof body.data === "string" && body.data.length) {
-      source = { image: { mediaType: body.mediaType, data: body.data } };
+    } else if (typeof body.text === "string" && body.text.trim()) {
+      const pasted = body.text.trim().slice(0, 40000);
+      if (pasted.length < 40) throw new Error("That's too short to be a recipe. Paste the whole recipe, ingredients and steps.");
+      source = { pasted, kind: "pasted" };
     } else {
-      return sendJson(res, 400, { error: "Send a link or a photo of the recipe." });
+      // Up to 5 photos or screenshots of one recipe (older app versions send one as mediaType + data)
+      const list = Array.isArray(body.images) ? body.images : [{ mediaType: body.mediaType, data: body.data }];
+      const images = list.slice(0, 5).filter((im) => im && IMAGE_TYPES[im.mediaType] && typeof im.data === "string" && im.data.length)
+        .map((im) => ({ mediaType: im.mediaType, data: im.data }));
+      if (!images.length) return sendJson(res, 400, { error: "Send a link, some text or a photo of the recipe." });
+      source = { images };
     }
   } catch (error) {
     writeLog({ type: "ai_error", step: "recipe_import", stage: "fetch", latencyMs: Date.now() - started, error: error.message });
@@ -412,9 +537,9 @@ async function handleRecipeImport(req, res) {
     const draft = r.found ? {
       name: r.name, cuisine: r.cuisine, minutes: r.totalMinutes || null, difficulty: r.difficulty, servings: r.servings || null,
       ingredients: (r.ingredients || []).map((i) => ({ qty: i.amount, name: i.name })), steps: r.steps || [], allergens: r.allergens || [],
-      origin: source.image ? "photo" : "link", sourceUrl,
+      origin: source.images ? "photo" : source.pasted != null ? "text" : "link", sourceUrl,
     } : null;
-    writeLog({ type: "ai_request", step: "recipe_import", from: source.image ? "photo" : `link (${source.kind})`, provider: config.provider, model: result.model,
+    writeLog({ type: "ai_request", step: "recipe_import", from: source.images ? `photo (${source.images.length})` : source.pasted != null ? "pasted text" : `link (${source.kind})`, provider: config.provider, model: result.model,
       latencyMs: Date.now() - started, found: !!r.found, request: detail(JSON.parse(JSON.stringify(result.request, (k, v) => (k === "data" ? "[photo]" : v)))), output: detail(r), usage: result.usage });
     if (!draft || !draft.ingredients.length || !draft.steps.length) {
       return sendJson(res, 422, { error: r.problem || "Couldn't find a full recipe there (it needs ingredients and steps). Try another photo or link, or type it in." });
@@ -475,11 +600,15 @@ async function handleTonight(req, res) {
   const body = await readBody(req);
   const ctx = rankContext(body);
   ctx.global = await loadGlobalStats();
+  ctx.stats = await loadRecipeStats();
   const started = Date.now();
   const tried = new Set([...(ctx.learned.triedRecipeIds || []), ...(ctx.liked.recipeIds || []), ...(ctx.disliked.recipeIds || [])]);
   let catalog;
   try {
     catalog = await loadCatalog();
+    // Community recipes that passed the AI check (and the person's own) compete for tonight like any other
+    const user = currentUser(req);
+    if (user) catalog = catalog.concat(await communityFor(user));
   } catch (error) {
     return sendJson(res, 500, { error: "Couldn't load recipes. Try again in a moment." });
   }
@@ -1480,12 +1609,12 @@ export async function handler(req, res) {
     }
     if (route === "PUT /api/profile") return await withUser(req, res, (user, body) => saveProfile(store, user, body));
     if (route === "PUT /api/inventory") return await withUser(req, res, (user, body) => syncInventory(store, user, body));
-    if (route === "PUT /api/marks") return await withUser(req, res, (user, body) => syncMarks(store, user, body));
+    if (route === "PUT /api/marks") return await withUser(req, res, (user, body) => { statsCache.at = 0; return syncMarks(store, user, body); });
     if (route === "PUT /api/shopping") return await withUser(req, res, (user, body) => saveShopping(store, user, body));
     if (route === "POST /api/meals") return await withUser(req, res, (user, body) => addMeal(store, user, body));
     if (req.method === "PATCH" && pathname.startsWith("/api/meals/")) {
       const mealId = decodeURIComponent(pathname.slice("/api/meals/".length));
-      return await withUser(req, res, (user, body) => updateMeal(store, user, mealId, body));
+      return await withUser(req, res, (user, body) => { statsCache.at = 0; return updateMeal(store, user, mealId, body); });
     }
     if (route === "GET /api/history") {
       const q = new URL(req.url, "http://localhost").searchParams;
@@ -1499,12 +1628,17 @@ export async function handler(req, res) {
     if (route === "POST /api/recipes/similar") return await recipeRoute(req, res, (c, ctx, b) => rank.similar(c, ctx, String(b.recipeId || "")), { community: true });
     if (route === "POST /api/recipes/replacement") return await recipeRoute(req, res, (c, ctx, b) => rank.replacement(c, ctx, String(b.recipeId || ""), String(b.prompt || ""), b.ingKey ? String(b.ingKey) : null));
     if (route === "POST /api/recipes/next") return await recipeRoute(req, res, (c, ctx) => rank.next(c, ctx));
-    if (route === "POST /api/recipes/taste") return await recipeRoute(req, res, (c, ctx) => rank.tasteExamples(c, ctx));
+    if (route === "POST /api/recipes/taste") return await recipeRoute(req, res, (c, ctx) => rank.tasteExamples(c, ctx), { community: false });
     if (route === "POST /api/recipes/get") return await recipeRoute(req, res, (c, ctx, b) => rank.byIds(c, ctx, (Array.isArray(b.ids) ? b.ids : []).slice(0, 100).map(String)), { community: true });
     // Recipes people add themselves
     if (route === "POST /api/recipes/mine") return await recipeRoute(req, res, (c, ctx) => ({ ...rank.byIds(c, ctx, c.filter((r) => r.community && r.community.mine).map((r) => r.id)), setUp: !communityCache.error }), { community: true });
     if (route === "POST /api/my-recipes") return await saveUserRecipe(req, res);
     if (route === "DELETE /api/my-recipes") return await deleteUserRecipe(req, res);
+    if (route === "POST /api/recipe-report") return await reportRecipe(req, res);
+    if (route === "GET /api/admin/community" || route === "POST /api/admin/community") {
+      if (!isAdmin(currentUser(req))) return sendJson(res, 404, { error: "Not found" });
+      return await adminCommunity(req, res);
+    }
     if (route === "POST /api/recipe-import") return (await blockedFromAI(req, res)) || (await handleRecipeImport(req, res));
 
     // AI steps
