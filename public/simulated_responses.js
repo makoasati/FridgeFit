@@ -822,6 +822,7 @@ window.SIM = {
     photoAdded: "Photo added.",
     cookbookButton: "Save to cookbook",
     cookbookSaved: "Saved to your cookbook, swaps included.",
+    makeAgainQuestion: "Would you make it again?",
     processQuestion: "How did cooking go?",
     processPrompts: ["Easy to follow", "Took longer than expected", "Instructions unclear"],
     commentPlaceholder: "Anything else? (optional)",
