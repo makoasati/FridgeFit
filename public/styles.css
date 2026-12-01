@@ -795,3 +795,22 @@ label.btn { cursor: pointer; }
 .item-row.gone-row { flex-wrap: wrap; }
 .item-row.gone-row .chips { width: 100%; }
 .center-spinner { margin: 28px auto; }
+
+/* ---------- Recipes people add themselves ---------- */
+.community-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 500; padding: 3px 9px; border-radius: 99px; width: fit-content; }
+.community-badge svg.ic { width: 13px; height: 13px; }
+.community-badge.untested { background: var(--soon-soft); color: var(--soon); }
+.community-badge.tested { background: var(--accent-soft); color: var(--accent); }
+.community-badge.mine { background: var(--sunk); color: var(--ink-2); }
+.community-line { display: flex; flex-direction: column; gap: 4px; margin-top: -6px; }
+.community-line .link { align-self: flex-start; }
+.saved-row small .community-badge { margin-top: 3px; }
+.recipe-body > .community-badge { margin: -2px 0 2px; }
+.recipe-form .row { gap: 10px; }
+.recipe-form .row label { flex: 1; }
+.recipe-form textarea { min-height: 140px; }
+.share-row { align-items: flex-start !important; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+.share-row input { margin-top: 3px; }
+.share-row small { display: block; color: var(--ink-2); font-size: 12.5px; font-weight: 400; margin-top: 2px; }
+.add-option[disabled] { opacity: 0.55; cursor: not-allowed; }
+.danger-text { color: var(--urgent); }

@@ -1188,7 +1188,8 @@ screens.saved = () => {
   const cooked = (state.cookbook || []).filter((m) => m.recipeId && recipeById(m.recipeId));
   return `
     <h2>Cookbook</h2>
-    ${savedIds.length || cooked.length ? "" : `
+    ${typeof myRecipesSection === "function" ? myRecipesSection() : ""}
+    ${savedIds.length || cooked.length || (typeof myRecipes !== "undefined" && myRecipes.ids.length) ? "" : `
       <div class="empty-state"><div class="icon-hero">${icon("book")}</div><h3>Your cookbook is empty</h3>
         <p class="muted">Tap Save to cookbook on any recipe to keep it here for another night.</p></div>`}
     ${savedIds.length ? `<h4 class="group-title">Want to cook · ${savedIds.length}</h4>` + savedIds.map((id) => row(id, `${recipeById(id).minutes} min · ${toBuyCount(id) ? `${toBuyCount(id)} to buy` : "have everything"}`)).join("") : ""}
@@ -1321,6 +1322,7 @@ function recipeCard(entry) {
       ${recipeThumb(r, "recipe-img")}
       <div class="recipe-body">
         <div class="recipe-name">${escapeHtml(r.name)}</div>
+        ${r.community && typeof communityBadge === "function" ? communityBadge(r) : ""}
         ${foodPoints(entry)}
         <div class="recipe-stats">${statBadges(r)}</div>
         ${meta ? `<div class="predicted">${meta}</div>` : ""}
@@ -1342,6 +1344,7 @@ screens.recipe = () => {
     ${r.image ? `<div class="recipe-hero photo" style="background-image:url('${escapeHtml(r.image)}')" role="img" aria-label="${escapeHtml(r.name)}"></div>`
       : `<div class="recipe-hero">${cuisineLabel(r)}</div>`}
     <h2>${escapeHtml(r.name)}</h2>
+    ${r.community && typeof communityBadge === "function" ? `<div class="community-line">${communityBadge(r, { long: true })}${r.community.mine ? `<button class="link" onclick="editMyRecipe('${id}')">Edit</button>` : ""}</div>` : ""}
     <div style="margin-top:-6px">${foodPoints(listed || { recipeId: id, reason: r.reason }, 8)}</div>
     <div class="facts">
       <div><b>${(adaptedFor(id) || r).minutes} min</b><span>About</span></div>
@@ -1358,6 +1361,7 @@ screens.recipe = () => {
     <p class="muted small-text">Pantry staples are assumed on hand. Missing something? Tap Missing or Swap.</p>
     ${typeof shoppingButton === "function" ? shoppingButton(id) : ""}
     ${(r.allergens || []).length ? `<p class="muted small-text">Allergen tags (a guide, not a guarantee; always check labels): ${escapeHtml(r.allergens.join(", "))}.</p>` : ""}
+    ${r.community && r.sourceUrl ? `<p class="muted small-text credit">Imported from <a href="${escapeHtml(r.sourceUrl)}" target="_blank" rel="noopener">${escapeHtml((() => { try { return new URL(r.sourceUrl).hostname; } catch { return "the original"; } })())}</a></p>` : ""}
     ${r.credit ? `<p class="muted small-text credit">Recipe from <a href="https://www.themealdb.com" target="_blank" rel="noopener">${escapeHtml(r.credit)}</a>${r.sourceUrl ? ` · <a href="${escapeHtml(r.sourceUrl)}" target="_blank" rel="noopener">original</a>` : ""}${r.videoUrl ? ` · <a href="${escapeHtml(r.videoUrl)}" target="_blank" rel="noopener">video</a>` : ""}</p>` : ""}
 
     <div class="btn-pair">
@@ -2959,10 +2963,10 @@ function renderAppBar() {
   const setupScreens = ["quizPrefs", "quizTaste", "addGroceries", "receipt", "receiptPhoto", "fridgePhoto", "email", "pasteReceipt", "gmailRequest", "forward", "outlook", "scanReview", "perishables"];
   // After setup, the grocery and taste screens are reached from home, so "back" goes home
   const done = state.setupDone;
-  let back = { quizPrefs: done ? "home" : null, quizTaste: "quizPrefs", addGroceries: done ? "home" : "quizTaste", receipt: "addGroceries", fridgePhoto: "addGroceries", receiptPhoto: "addGroceries", email: "addGroceries", pasteReceipt: "addGroceries", gmailRequest: "addGroceries", forward: "addGroceries", outlook: "addGroceries", scanReview: "addGroceries", perishables: done ? "home" : state.receiptStage === "scanned" ? "receipt" : "addGroceries", recipe: "home", progress: "home" }[state.screen];
+  let back = { quizPrefs: done ? "home" : null, quizTaste: "quizPrefs", addGroceries: done ? "home" : "quizTaste", receipt: "addGroceries", fridgePhoto: "addGroceries", receiptPhoto: "addGroceries", email: "addGroceries", pasteReceipt: "addGroceries", gmailRequest: "addGroceries", forward: "addGroceries", outlook: "addGroceries", scanReview: "addGroceries", perishables: done ? "home" : state.receiptStage === "scanned" ? "receipt" : "addGroceries", recipe: "home", progress: "home", recipeAdd: "saved", recipeForm: state.recipeDraft && state.recipeDraft.id ? "recipe" : "recipeAdd" }[state.screen];
   const tabs = tabList();
   // Detail screens keep the tab bar, with their section highlighted, so any tab is one tap away
-  const parent = { recipe: state.recipeFrom || "home", progress: "account", help: state.setupDone ? "account" : null }[state.screen];
+  const parent = { recipe: state.recipeFrom || "home", recipeAdd: "saved", recipeForm: "saved", progress: "account", help: state.setupDone ? "account" : null }[state.screen];
   if (state.screen === "recipe" && back) back = state.recipeFrom || "home";
   const onTab = tabs.some((t) => t.screen === state.screen);
   const withTabs = onTab || (!!parent && tabs.some((t) => t.screen === parent));

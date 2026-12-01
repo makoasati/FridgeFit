@@ -9,7 +9,9 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
-import { pickTonightRecipes, detectPhotoItems, readReceipt, suggestSwaps, recalibrateRecipe } from "./ai.js";
+import { pickTonightRecipes, detectPhotoItems, readReceipt, suggestSwaps, recalibrateRecipe, importRecipe } from "./ai.js";
+import * as userRecipes from "./lib/user-recipes.js";
+import dns from "node:dns";
 import { createStore, supabaseConfigured } from "./lib/store.js";
 import {
   authConfigured, pkcePair, providerAuthorizeUrl, enabledProviders, sendEmailSignIn, verifyEmailCode, exchangeCode,
@@ -264,7 +266,7 @@ function withPredictions(payload, ctx) {
   return payload;
 }
 
-async function recipeRoute(req, res, job) {
+async function recipeRoute(req, res, job, { community = false } = {}) {
   const user = requireUser(req, res);
   if (!user) return;
   try {
@@ -273,10 +275,155 @@ async function recipeRoute(req, res, job) {
     if (!catalog.length) return sendJson(res, 503, { error: "The recipe catalog hasn't been imported yet (npm run import-recipes)." });
     const ctx = rankContext(body);
     ctx.global = await loadGlobalStats();
-    sendJson(res, 200, withPredictions(job(catalog, ctx, body), ctx));
+    // Search, "Show similar", saved recipes and "My recipes" also see people's own recipes and shared community ones
+    const all = community ? catalog.concat(await communityFor(user)) : catalog;
+    sendJson(res, 200, withPredictions(job(all, ctx, body, user), ctx));
   } catch (error) {
     writeLog({ type: "recipe_error", path: req.url, error: error.message });
     sendJson(res, 500, { error: "Couldn't load recipes. Try again in a moment." });
+  }
+}
+
+/* ------------------------- recipes people add themselves ------------------------- */
+// Stored in the `user_recipes` table (columns listed in lib/user-recipes.js). Loaded once a minute with
+// the "tested by" counts from everyone's meals, and reloaded right after anyone saves or deletes one.
+const communityCache = { at: 0, rows: [], authors: {}, tested: {}, error: null };
+async function loadCommunity(force = false) {
+  if (!store) return communityCache;
+  if (!force && Date.now() - communityCache.at < 60_000) return communityCache;
+  try {
+    const rows = await store.select("user_recipes", {}, { order: "created_at", desc: true, limit: 5000 });
+    const authors = Object.fromEntries(rows.map((r) => [r.id, r.user_id]));
+    const meals = rows.length ? await store.select("meals", {}, { columns: "recipe_id,user_id,rating", order: "cooked_at", desc: true, limit: 5000 }) : [];
+    Object.assign(communityCache, { at: Date.now(), rows, authors, tested: userRecipes.testedCounts(meals, authors), error: null });
+  } catch (error) {
+    // Most likely the user_recipes table hasn't been created yet: carry on without community recipes
+    if (communityCache.error !== error.message) writeLog({ type: "data_error", step: "user_recipes", error: error.message });
+    Object.assign(communityCache, { at: Date.now(), rows: [], authors: {}, tested: {}, error: error.message });
+  }
+  return communityCache;
+}
+async function communityFor(user) {
+  const c = await loadCommunity();
+  return userRecipes.visibleTo(c.rows, user.id).map((r) => userRecipes.toCatalogRow(r, user.id, c.tested[r.id] || 0));
+}
+const NOT_SET_UP = "Saving your own recipes isn't set up on this server yet (the user_recipes table is missing).";
+
+// Save (new or edited) one of the person's own recipes
+async function saveUserRecipe(req, res) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const body = await readBody(req);
+  const { recipe, error } = userRecipes.normalizeRecipe(body.recipe || {});
+  if (error) return sendJson(res, 400, { error });
+  // Demo accounts are anonymous and short-lived: they can keep recipes, but not share them with everyone
+  if (recipe.shared && isDemo(user)) recipe.shared = false;
+  try {
+    const id = typeof body.id === "string" && body.id.startsWith("u-") ? body.id : null;
+    if (id) {
+      const [existing] = await store.select("user_recipes", { id });
+      if (!existing || existing.user_id !== user.id) return sendJson(res, 404, { error: "That recipe isn't yours to edit." });
+    }
+    const row = { ...recipe, id: id || `u-${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`, user_id: user.id };
+    await store.upsert("user_recipes", [row], "id");
+    const c = await loadCommunity(true);
+    writeLog({ type: "user_recipe", event: id ? "edited" : "added", origin: row.origin, shared: row.shared });
+    const ctx = rankContext(body);
+    const out = rank.byIds([userRecipes.toCatalogRow(row, user.id, c.tested[row.id] || 0)], ctx, [row.id]);
+    sendJson(res, 200, { id: row.id, recipes: out.recipes, sharedBlocked: !!(body.recipe && body.recipe.shared && !row.shared) });
+  } catch (err) {
+    writeLog({ type: "data_error", step: "save_user_recipe", error: err.message });
+    sendJson(res, 503, { error: NOT_SET_UP });
+  }
+}
+
+async function deleteUserRecipe(req, res) {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const id = new URL(req.url, "http://localhost").searchParams.get("id") || "";
+  try {
+    const [existing] = await store.select("user_recipes", { id });
+    if (!existing || existing.user_id !== user.id) return sendJson(res, 404, { error: "That recipe isn't yours to delete." });
+    await store.remove("user_recipes", { id });
+    await loadCommunity(true);
+    writeLog({ type: "user_recipe", event: "deleted" });
+    sendJson(res, 200, { ok: true });
+  } catch (err) {
+    writeLog({ type: "data_error", step: "delete_user_recipe", error: err.message });
+    sendJson(res, 503, { error: NOT_SET_UP });
+  }
+}
+
+/* Fetch a recipe page for the AI to read. Only public web addresses (never this server or a private
+   network), at most 3 redirects, 10 seconds and 3 MB. */
+async function fetchRecipePage(url) {
+  let current = url;
+  for (let hop = 0; hop < 4; hop++) {
+    if (!userRecipes.isWebUrl(current)) throw new Error("That doesn't look like a web link.");
+    const host = new URL(current).hostname.replace(/^\[|\]$/g, "");
+    const addresses = await dns.promises.lookup(host, { all: true }).catch(() => []);
+    if (!addresses.length) throw new Error("Couldn't find that website. Check the link.");
+    if (addresses.some((a) => userRecipes.isPrivateAddress(a.address))) throw new Error("That link points to a private address.");
+    const res = await fetch(current, { redirect: "manual", signal: AbortSignal.timeout(10_000), headers: { "User-Agent": "Mozilla/5.0 (compatible; FridgeFit recipe import)", Accept: "text/html" } });
+    if (res.status >= 300 && res.status < 400 && res.headers.get("location")) { current = new URL(res.headers.get("location"), current).toString(); continue; }
+    if (!res.ok) throw new Error(`The website wouldn't open the page (error ${res.status}). Try a screenshot of the recipe instead.`);
+    if (!/text\/html|application\/xhtml/i.test(res.headers.get("content-type") || "")) throw new Error("That link isn't a web page.");
+    const reader = res.body.getReader();
+    const chunks = [];
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > 3_000_000) { reader.cancel(); break; }
+      chunks.push(value);
+    }
+    return { url: current, html: Buffer.concat(chunks).toString("utf8") };
+  }
+  throw new Error("That link redirects too many times.");
+}
+
+// "Add a recipe" → From a photo / From a link: the AI copies it; nothing is saved until the person reviews it
+async function handleRecipeImport(req, res) {
+  const config = readConfig();
+  const body = await readBody(req, 15_000_000);
+  const started = Date.now();
+  let source;
+  let sourceUrl = null;
+  try {
+    if (body.url) {
+      const page = await fetchRecipePage(String(body.url).trim().slice(0, 1000));
+      sourceUrl = page.url;
+      const { kind, text } = userRecipes.recipeTextFromHtml(page.html);
+      if (text.trim().length < 80) throw new Error("Couldn't find a recipe on that page. Try a screenshot of the recipe instead.");
+      source = { url: page.url, text, kind };
+    } else if (IMAGE_TYPES[body.mediaType] && typeof body.data === "string" && body.data.length) {
+      source = { image: { mediaType: body.mediaType, data: body.data } };
+    } else {
+      return sendJson(res, 400, { error: "Send a link or a photo of the recipe." });
+    }
+  } catch (error) {
+    writeLog({ type: "ai_error", step: "recipe_import", stage: "fetch", latencyMs: Date.now() - started, error: error.message });
+    return sendJson(res, 422, { error: error.message });
+  }
+  try {
+    const result = await importRecipe(source, config);
+    const r = tidyAI(result.toolInput || {});
+    const draft = r.found ? {
+      name: r.name, cuisine: r.cuisine, minutes: r.totalMinutes || null, difficulty: r.difficulty, servings: r.servings || null,
+      ingredients: (r.ingredients || []).map((i) => ({ qty: i.amount, name: i.name })), steps: r.steps || [], allergens: r.allergens || [],
+      origin: source.image ? "photo" : "link", sourceUrl,
+    } : null;
+    writeLog({ type: "ai_request", step: "recipe_import", from: source.image ? "photo" : `link (${source.kind})`, provider: config.provider, model: result.model,
+      latencyMs: Date.now() - started, found: !!r.found, request: detail(JSON.parse(JSON.stringify(result.request, (k, v) => (k === "data" ? "[photo]" : v)))), output: detail(r), usage: result.usage });
+    if (!draft || !draft.ingredients.length || !draft.steps.length) {
+      return sendJson(res, 422, { error: r.problem || "Couldn't find a full recipe there (it needs ingredients and steps). Try another photo or link, or type it in." });
+    }
+    sendJson(res, 200, { draft, model: result.model });
+  } catch (error) {
+    const message = explainError(error);
+    writeLog({ type: "ai_error", step: "recipe_import", model: config.model, latencyMs: Date.now() - started, error: message });
+    sendJson(res, 502, { error: message });
   }
 }
 
@@ -1348,12 +1495,17 @@ export async function handler(req, res) {
 
     // Recipes from the catalog, ranked for this person (no AI, no daily limit)
     if (route === "POST /api/recipes/shortlist") return await recipeRoute(req, res, (c, ctx) => rank.tonightFallback(c, ctx));
-    if (route === "POST /api/recipes/search") return await recipeRoute(req, res, (c, ctx, b) => rank.search(c, ctx, String(b.query || "").slice(0, 200), b.chip || null));
-    if (route === "POST /api/recipes/similar") return await recipeRoute(req, res, (c, ctx, b) => rank.similar(c, ctx, String(b.recipeId || "")));
+    if (route === "POST /api/recipes/search") return await recipeRoute(req, res, (c, ctx, b) => rank.search(c, ctx, String(b.query || "").slice(0, 200), b.chip || null), { community: true });
+    if (route === "POST /api/recipes/similar") return await recipeRoute(req, res, (c, ctx, b) => rank.similar(c, ctx, String(b.recipeId || "")), { community: true });
     if (route === "POST /api/recipes/replacement") return await recipeRoute(req, res, (c, ctx, b) => rank.replacement(c, ctx, String(b.recipeId || ""), String(b.prompt || ""), b.ingKey ? String(b.ingKey) : null));
     if (route === "POST /api/recipes/next") return await recipeRoute(req, res, (c, ctx) => rank.next(c, ctx));
     if (route === "POST /api/recipes/taste") return await recipeRoute(req, res, (c, ctx) => rank.tasteExamples(c, ctx));
-    if (route === "POST /api/recipes/get") return await recipeRoute(req, res, (c, ctx, b) => rank.byIds(c, ctx, (Array.isArray(b.ids) ? b.ids : []).slice(0, 100).map(String)));
+    if (route === "POST /api/recipes/get") return await recipeRoute(req, res, (c, ctx, b) => rank.byIds(c, ctx, (Array.isArray(b.ids) ? b.ids : []).slice(0, 100).map(String)), { community: true });
+    // Recipes people add themselves
+    if (route === "POST /api/recipes/mine") return await recipeRoute(req, res, (c, ctx) => ({ ...rank.byIds(c, ctx, c.filter((r) => r.community && r.community.mine).map((r) => r.id)), setUp: !communityCache.error }), { community: true });
+    if (route === "POST /api/my-recipes") return await saveUserRecipe(req, res);
+    if (route === "DELETE /api/my-recipes") return await deleteUserRecipe(req, res);
+    if (route === "POST /api/recipe-import") return (await blockedFromAI(req, res)) || (await handleRecipeImport(req, res));
 
     // AI steps
     if (route === "POST /api/tonight") return (await blockedFromAI(req, res)) || (await handleTonight(req, res));
