@@ -27,7 +27,7 @@ window.addEventListener("message", (e) => {
 });
 
 function newScan(source) {
-  return { source, stage: "pick", dataUrl: null, image: null, error: "", receipt: null, emails: null, items: [], pantry: [], questions: [], text: "" };
+  return { source, stage: "pick", dataUrl: null, image: null, photos: [], error: "", receipt: null, emails: null, items: [], pantry: [], questions: [], text: "" };
 }
 
 const SOURCE_LABEL = { receipt: "receipt", photo: "photo", email: "email", paste: "pasted email", forward: "forwarded emails", outlook: "Outlook email" };
@@ -140,14 +140,18 @@ function resizeImage(file, maxSide = 1568) {
   });
 }
 
-// Two buttons: one opens the camera on a phone, the other lets you pick an existing photo
+// Two buttons: one opens the camera on a phone, the other lets you pick existing photos
+// (fridge scans take several at once: the door, the drawers, the pantry)
 function photoButtons(primary) {
+  const fridge = state.scan.source === "photo";
+  const more = fridge && state.scan.photos.length > 0;
+  if (more && state.scan.photos.length >= MAX_SCAN_PHOTOS) return "";
   return `
-    <label class="btn ${primary ? "primary" : "ghost"} block photo-pick">${icon("camera")}Take a photo
+    <label class="btn ${primary ? "primary" : "ghost"} block photo-pick">${icon("camera")}${more ? "Take another photo" : "Take a photo"}
       <input type="file" accept="image/*" capture="environment" onchange="pickScanPhoto(this)" hidden>
     </label>
-    <label class="btn ghost block photo-pick">${icon("image")}${state.screen === "receiptPhoto" ? "Upload a photo or screenshot" : "Upload a photo"}
-      <input type="file" accept="image/*" onchange="pickScanPhoto(this)" hidden>
+    <label class="btn ghost block photo-pick">${icon("image")}${state.screen === "receiptPhoto" ? "Upload a photo or screenshot" : more ? "Add more photos" : "Upload photos"}
+      <input type="file" accept="image/*" ${fridge ? "multiple" : ""} onchange="pickScanPhoto(this)" hidden>
     </label>`;
 }
 
@@ -180,6 +184,7 @@ function yesterday() {
 async function pickScanPhoto(input) {
   const file = input.files && input.files[0];
   if (!file) return;
+  if (state.scan.source === "photo") return addFridgePhotos([...input.files], input);
   try {
     const photo = await resizeImage(file);
     Object.assign(state.scan, { stage: "preview", dataUrl: photo.dataUrl, image: { mediaType: photo.mediaType, data: photo.data }, error: "" });
@@ -190,6 +195,48 @@ async function pickScanPhoto(input) {
   render();
 }
 
+/* Fridge scans: up to 6 photos in one go. Each is kept at up to 2400 px so the close-up tiles cut
+   from it stay sharp; only the tiles are sent. */
+const MAX_SCAN_PHOTOS = 6;
+async function addFridgePhotos(files, input) {
+  const s = state.scan;
+  const room = MAX_SCAN_PHOTOS - s.photos.length;
+  const errors = [];
+  for (const file of files.slice(0, room)) {
+    try {
+      const photo = await resizeImage(file, 2400);
+      s.photos.push({ dataUrl: photo.dataUrl, width: photo.width, height: photo.height });
+      log("Setup", `Added fridge photo ${s.photos.length} (${photo.width}×${photo.height})`);
+    } catch (error) { errors.push(error.message); }
+  }
+  if (input && "value" in input) input.value = "";
+  const skipped = files.length > room ? ` You can add up to ${MAX_SCAN_PHOTOS} photos at a time, so ${files.length - room} were left out.` : "";
+  syncFirstPhoto(s);
+  Object.assign(s, { stage: s.photos.length ? "preview" : "pick", error: ((errors[0] || "") + skipped).trim() });
+  render();
+}
+function syncFirstPhoto(s) {
+  s.dataUrl = s.photos[0] ? s.photos[0].dataUrl : null;
+  s.image = s.photos[0] ? { mediaType: "image/jpeg", data: s.photos[0].dataUrl.split(",")[1] } : null;
+}
+function removeScanPhoto(n) {
+  const s = state.scan;
+  s.photos.splice(n, 1);
+  syncFirstPhoto(s);
+  if (!s.photos.length) s.stage = "pick";
+  render();
+}
+function photoStrip(s) {
+  const reading = s.stage === "reading";
+  const many = s.photos.length > 1;
+  return `<div class="photo-strip ${many ? "many" : ""} ${reading ? "reading" : ""}">${s.photos.map((p, n) => `
+    <div class="photo-preview ${reading ? "reading" : ""}"><img src="${p.dataUrl}" alt="Photo ${n + 1}">
+      ${!reading ? `<button class="photo-remove" onclick="removeScanPhoto(${n})" aria-label="Remove photo ${n + 1}">×</button>` : ""}
+    </div>`).join("")}
+    ${reading ? `<div class="scan-overlay"><div class="spinner"></div>${many ? `Looking at your ${s.photos.length} photos...` : "Looking at your photo..."}<small>About 10 seconds</small></div>` : ""}
+  </div>`;
+}
+
 function photoScreen({ title, intro, notes, tips, findLabel, readingText, altLink }) {
   const s = state.scan;
   return `
@@ -198,7 +245,7 @@ function photoScreen({ title, intro, notes, tips, findLabel, readingText, altLin
     <p class="muted">${intro}</p>
     <div class="expect-card">${notes.map(([icon, head, text]) => `<div class="expect-row"><span class="expect-icon">${window.icon(icon)}</span><div><b>${head}</b><span>${text}</span></div></div>`).join("")}</div>
     <ul class="photo-tips">${tips.map((t) => `<li>${t}</li>`).join("")}</ul>
-    ${s.dataUrl ? `<div class="photo-preview ${s.stage === "reading" ? "reading" : ""}"><img src="${s.dataUrl}" alt="Your photo">
+    ${s.source === "photo" && s.photos.length ? photoStrip(s) : s.dataUrl ? `<div class="photo-preview ${s.stage === "reading" ? "reading" : ""}"><img src="${s.dataUrl}" alt="Your photo">
       ${s.stage === "reading" ? `<div class="scan-overlay"><div class="spinner"></div>${readingText}</div>` : ""}</div>` : ""}
     ${s.error ? `<div class="notice warn">${escapeHtml(s.error)}<div class="row" style="margin-top:8px"><button class="btn ghost small" onclick="addVia('type')">${icon("pencil", "sm")}Type it in instead</button></div></div>` : ""}
     ${s.stage === "pick" && isDemoUser() ? sampleButton(s.source) : ""}
@@ -228,7 +275,7 @@ screens.fridgePhoto = () => photoScreen({
   title: "Snap your fridge or pantry",
   intro: "We'll list the perishables we can see and mark anything we can't tell with a ?, so you can tell us what it is.",
   notes: [
-    ["camera", "We only see what's in the photo.", "Got food in the drawers or the door? You can add another photo right after this one."],
+    ["camera", "We only see what's in the photos.", `Add up to ${MAX_SCAN_PHOTOS} at once: the shelves, each door, the drawers. Close-ups find more.`],
     ["hourglass", "Freshness from a photo is a rough guess.", "It's always shown as a range, never an exact date."],
   ],
   tips: ["Open the door wide and use good light.", "Get as many shelves in the frame as you can.", "Labels facing you help.", "Food on the counter or still in its packaging works too."],
@@ -244,8 +291,11 @@ async function readScan() {
   Object.assign(s, { stage: "reading", error: "" });
   render();
   try {
-    const grid = s.source === "photo" ? await gridCopy(s.dataUrl).catch(() => null) : null;
-    const res = await apiFetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...s.image, ...(grid ? { grid } : {}), today: localDate() }) });
+    const started = Date.now();
+    const body = s.source === "photo"
+      ? { photos: await Promise.all(s.photos.map((p) => cutTiles(p.dataUrl, tilePlan(s.photos.length)).then((tiles) => ({ tiles })))), today: localDate() }
+      : { ...s.image, today: localDate() };
+    const res = await apiFetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const data = await res.json();
     if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { detail: data.detail });
     if (s.source === "receipt") {
@@ -257,10 +307,12 @@ async function readScan() {
     } else {
       if (data.photoProblem && !data.items.length) throw new Error(`We couldn't read this photo: ${data.photoProblem} Try another one with good light.`);
       s.items = data.items;
+      s.tiles = data.tiles || null;
       // At most 3 questions per photo, fastest-spoiling first (the AI orders them): every question is work for the person
-      s.questions = data.unclear.slice(0, MAX_PHOTO_QUESTIONS).map((u, n) => newQuestion(`p${n}`, u.description, u.guesses, { x: u.x, y: u.y }));
+      s.questions = data.unclear.slice(0, MAX_PHOTO_QUESTIONS).map((u, n) => newQuestion(`p${n}`, u.description, u.guesses, { x: u.x, y: u.y, photo: u.photo || 0 }));
       addCloseUps(s);
-      log("AI", `Photo (${data.model}): found ${data.items.length} item(s): ${data.items.map((i) => `${i.name} (${i.confidence})`).join(", ") || "none"}; ${data.unclear.length} marked "?": ${data.unclear.map((u) => u.description).join("; ") || "none"}`);
+      const tiles = data.tiles ? `, ${data.tiles.read} of ${data.tiles.total} close-ups read in ${((Date.now() - started) / 1000).toFixed(1)} s` : "";
+      log("AI", `Photo (${data.model}${tiles}): found ${data.items.length} item(s): ${data.items.map((i) => `${i.name} (${i.confidence})`).join(", ") || "none"}; ${data.unclear.length} marked "?": ${data.unclear.map((u) => u.description).join("; ") || "none"}`);
     }
     s.stage = "review";
     go("scanReview");
@@ -376,37 +428,68 @@ const findQuestion = (id) => state.scan && state.scan.questions.find((q) => q.id
    it. Kept on the item once the person says what it is (a ~6 KB JPEG); the full photo is never saved. */
 const CLOSE_UP_PX = 220;
 
-/* A copy of the fridge photo with a labeled grid (A1, B1... ) for the AI to say where each thing is.
-   Models name a labeled cell much more reliably than they guess x/y coordinates. */
-function gridCopy(dataUrl) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onerror = reject;
-    img.onload = () => {
-      const w = img.naturalWidth, h = img.naturalHeight;
-      const cols = w >= h ? 8 : 6, rows = Math.max(4, Math.round((cols * h) / w));
-      const canvas = document.createElement("canvas");
-      canvas.width = w; canvas.height = h;
-      const ctx = canvas.getContext("2d");
-      ctx.drawImage(img, 0, 0);
-      const cw = w / cols, ch = h / rows;
-      ctx.lineWidth = Math.max(1.5, w / 600);
-      for (let i = 1; i < cols; i++) { ctx.strokeStyle = "rgba(0,0,0,.55)"; ctx.beginPath(); ctx.moveTo(i * cw, 0); ctx.lineTo(i * cw, h); ctx.stroke(); }
-      for (let j = 1; j < rows; j++) { ctx.strokeStyle = "rgba(0,0,0,.55)"; ctx.beginPath(); ctx.moveTo(0, j * ch); ctx.lineTo(w, j * ch); ctx.stroke(); }
-      const size = Math.round(Math.min(cw, ch) * 0.16);
-      ctx.font = `bold ${size}px sans-serif`;
-      ctx.textBaseline = "top";
-      for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
-        const label = String.fromCharCode(65 + i) + (j + 1);
-        const tw = ctx.measureText(label).width;
-        ctx.fillStyle = "rgba(0,0,0,.7)"; ctx.fillRect(i * cw + 2, j * ch + 2, tw + size * 0.5, size * 1.2);
-        ctx.fillStyle = "#fff"; ctx.fillText(label, i * cw + 2 + size * 0.25, j * ch + 2 + size * 0.1);
-      }
-      const url = canvas.toDataURL("image/jpeg", 0.85);
-      resolve({ mediaType: "image/jpeg", data: url.split(",")[1], cols, rows });
-    };
-    img.src = dataUrl;
+/* A copy of a close-up with a labeled grid (A1, B1... ) for the AI to say where each thing is.
+   Models name a labeled cell much more reliably than they guess x/y coordinates. It's only for
+   saying where, so it's sent smaller and at lower quality than the clean close-up. */
+function gridCopy(source, maxSide = 800) {
+  const scale = Math.min(1, maxSide / Math.max(source.width, source.height));
+  const w = Math.round(source.width * scale), h = Math.round(source.height * scale);
+  const cols = w >= h ? 6 : 4, rows = Math.max(3, Math.round((cols * h) / w));
+  const canvas = document.createElement("canvas");
+  canvas.width = w; canvas.height = h;
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(source, 0, 0, w, h);
+  const cw = w / cols, ch = h / rows;
+  ctx.lineWidth = Math.max(1.5, w / 600);
+  ctx.strokeStyle = "rgba(0,0,0,.55)";
+  for (let i = 1; i < cols; i++) { ctx.beginPath(); ctx.moveTo(i * cw, 0); ctx.lineTo(i * cw, h); ctx.stroke(); }
+  for (let j = 1; j < rows; j++) { ctx.beginPath(); ctx.moveTo(0, j * ch); ctx.lineTo(w, j * ch); ctx.stroke(); }
+  const size = Math.round(Math.min(cw, ch) * 0.2);
+  ctx.font = `bold ${size}px sans-serif`;
+  ctx.textBaseline = "top";
+  for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
+    const label = String.fromCharCode(65 + i) + (j + 1);
+    const tw = ctx.measureText(label).width;
+    ctx.fillStyle = "rgba(0,0,0,.7)"; ctx.fillRect(i * cw + 2, j * ch + 2, tw + size * 0.5, size * 1.2);
+    ctx.fillStyle = "#fff"; ctx.fillText(label, i * cw + 2 + size * 0.25, j * ch + 2 + size * 0.1);
+  }
+  const url = canvas.toDataURL("image/jpeg", 0.6);
+  return { mediaType: "image/jpeg", data: url.split(",")[1], cols, rows };
+}
+
+/* How many close-ups per photo, so a scan is about 8 AI calls in total, all sent at once
+   (the same rule as tilePlan in lib/photo-merge.js on the server). */
+function tilePlan(photoCount) {
+  return photoCount <= 1 ? 6 : photoCount === 2 ? 4 : photoCount <= 4 ? 2 : 1;
+}
+
+/* Cut a photo into overlapping close-ups. The AI reads each one on its own, in parallel: on one wide
+   shot it lists the obvious things and stops; on close-ups it also finds the small things on door shelves.
+   Each tile says where it sits on the photo (box, in percent) so the server can put positions back. */
+const TILE_OVERLAP = 0.12;
+async function cutTiles(dataUrl, count) {
+  const img = await new Promise((resolve, reject) => {
+    const im = new Image();
+    im.onload = () => resolve(im);
+    im.onerror = () => reject(new Error("Couldn't open that photo."));
+    im.src = dataUrl;
   });
+  const W = img.naturalWidth, H = img.naturalHeight, portrait = H >= W;
+  const [cols, rows] = count >= 6 ? (portrait ? [2, 3] : [3, 2]) : count >= 4 ? [2, 2] : count >= 2 ? (portrait ? [1, 2] : [2, 1]) : [1, 1];
+  const maxSide = cols * rows === 1 ? 1400 : 1100;
+  const tiles = [];
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+    const x0 = Math.max(0, (i - TILE_OVERLAP) / cols), x1 = Math.min(1, (i + 1 + TILE_OVERLAP) / cols);
+    const y0 = Math.max(0, (j - TILE_OVERLAP) / rows), y1 = Math.min(1, (j + 1 + TILE_OVERLAP) / rows);
+    const sw = (x1 - x0) * W, sh = (y1 - y0) * H;
+    const scale = Math.min(1.5, maxSide / Math.max(sw, sh));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(sw * scale); canvas.height = Math.round(sh * scale);
+    canvas.getContext("2d").drawImage(img, x0 * W, y0 * H, sw, sh, 0, 0, canvas.width, canvas.height);
+    const url = canvas.toDataURL("image/jpeg", 0.85);
+    tiles.push({ mediaType: "image/jpeg", data: url.split(",")[1], grid: gridCopy(canvas), box: { x: x0 * 100, y: y0 * 100, w: (x1 - x0) * 100, h: (y1 - y0) * 100 } });
+  }
+  return tiles;
 }
 const MAX_PHOTO_QUESTIONS = 3;
 function cropCloseUp(img, x, y, pin = true) {
@@ -428,18 +511,20 @@ function cropCloseUp(img, x, y, pin = true) {
   return canvas.toDataURL("image/jpeg", 0.8);
 }
 function addCloseUps(s) {
-  if (!s.dataUrl) return;
-  const img = new Image();
-  img.onload = () => {
-    for (const q of s.questions) {
-      try { q.thumb = cropCloseUp(img, q.x, q.y) || undefined; } catch {}
-    }
-    for (const it of s.items) {                 // identified items: the same view, without the ? pin
-      try { it.thumb = cropCloseUp(img, it.x, it.y, false) || undefined; } catch {}
-    }
-    if (state.scan === s) render();
-  };
-  img.src = s.dataUrl;
+  const sources = s.photos.length ? s.photos.map((p) => p.dataUrl) : s.dataUrl ? [s.dataUrl] : [];
+  sources.forEach((url, n) => {
+    const img = new Image();
+    img.onload = () => {
+      for (const q of s.questions.filter((q) => (q.photo || 0) === n)) {
+        try { q.thumb = cropCloseUp(img, q.x, q.y) || undefined; } catch {}
+      }
+      for (const it of s.items.filter((it) => (it.photo || 0) === n)) {   // identified items: the same view, without the ? pin
+        try { it.thumb = cropCloseUp(img, it.x, it.y, false) || undefined; } catch {}
+      }
+      if (state.scan === s) render();
+    };
+    img.src = url;
+  });
 }
 const isCloseUp = (t) => typeof t === "string" && t.startsWith("data:image/jpeg;base64,");
 const closeUpImg = (t, cls = "close-up") => (isCloseUp(t) ? `<img class="${cls}" src="${t}" alt="Close-up from your photo">` : "");
@@ -551,11 +636,14 @@ function listen(id) {
 
 function photoWithMarkers(s) {
   const marked = s.questions.filter((q) => q.x !== null);
-  const pins = marked.map((q, i) => `
-    <button class="q-marker ${q.status !== "open" ? "done" : ""}" style="left:${q.x}%;top:${q.y}%" onclick="focusQuestion('${q.id}')" aria-label="Question ${i + 1}">
-      ${q.status === "answered" ? "✓" : "?"}<small>${i + 1}</small>
-    </button>`).join("");
-  return `<div class="photo-preview marked"><img src="${s.dataUrl}" alt="Your photo">${pins}</div>`;
+  const sources = s.photos.length ? s.photos.map((p) => p.dataUrl) : [s.dataUrl];
+  return sources.map((url, n) => {
+    const pins = marked.map((q, i) => (q.photo || 0) !== n ? "" : `
+      <button class="q-marker ${q.status !== "open" ? "done" : ""}" style="left:${q.x}%;top:${q.y}%" onclick="focusQuestion('${q.id}')" aria-label="Question ${i + 1}">
+        ${q.status === "answered" ? "✓" : "?"}<small>${i + 1}</small>
+      </button>`).join("");
+    return `<div class="photo-preview marked"><img src="${url}" alt="${sources.length > 1 ? `Photo ${n + 1}` : "Your photo"}">${pins}</div>`;
+  }).join("");
 }
 
 function receiptView(r) {
@@ -603,8 +691,9 @@ screens.scanReview = () => {
   return `
     ${setupProgress(4)}
     <h2>Here's what we found</h2>
-    <p class="muted">${s.items.length} perishable${s.items.length === 1 ? "" : "s"} from your ${SOURCE_LABEL[s.source]}${(s.pantry || []).length ? `, plus ${s.pantry.length} pantry item${s.pantry.length === 1 ? "" : "s"} saved without an expiry` : ""}.${askLine}</p>
+    <p class="muted">${s.items.length} perishable${s.items.length === 1 ? "" : "s"} from your ${SOURCE_LABEL[s.source]}${(s.photos || []).length > 1 ? "s" : ""}${(s.pantry || []).length ? `, plus ${s.pantry.length} pantry item${s.pantry.length === 1 ? "" : "s"} saved without an expiry` : ""}.${askLine}</p>
     ${receiptDateNote(s)}
+    ${s.tiles && s.tiles.read < s.tiles.total ? `<div class="notice">We ran short of time on ${s.tiles.total - s.tiles.read} of the ${s.tiles.total} close-ups, so a few things may be missing. You can add them on the next screen, or start again.</div>` : ""}
     ${top}
     ${s.items.length ? `<div class="found-list">${s.items.map((i) => `<span class="found-chip">${escapeHtml(i.name)}${i.confidence !== "high" ? ` <small>${i.confidence === "low" ? "please check" : "double-check"}</small>` : ""}</span>`).join("")}</div>` : ""}
     ${s.questions.map((q) => questionCard(q, marked.indexOf(q) + 1)).join("")}
