@@ -63,6 +63,10 @@ test("sameFood: specific and general versions match, different foods don't", () 
   assert.ok(!F.sameFood("Tomato paste", "Cherry tomatoes"));
   assert.ok(!F.sameFood("Peanut butter", "Butter"));
   assert.ok(!F.sameFood("Sweet potato", "Potato"));
+  assert.ok(!F.sameFood("Allspice berries", "Strawberries"), "a spice isn't fruit");
+  assert.ok(!F.sameFood("Juniper berries", "Blueberries"));
+  assert.ok(F.sameFood("Mixed berries", "Strawberries"));
+  assert.ok(F.isPantryStaple("Allspice berries"));
 });
 
 test("pantry staples are assumed on hand; perishables aren't", () => {

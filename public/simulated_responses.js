@@ -814,7 +814,7 @@ window.SIM = {
      {items} is filled in by the app, e.g. "spinach and cherry tomatoes". */
   wrapUp: {
     title: "Nice work.",
-    usedBeforeBad: "You used the {items} before they went bad.",
+    usedBeforeBad: "You used up the {items} while still fresh.",
     nothingUrgent: "Nothing was close to going bad, so your fridge is in good shape.",
     spoiledNote: "The {items} didn't make it, but your swap rescued the meal.",
     spoiledNoteLeftOut: "The {items} didn't make it, so we left that out and adjusted the steps.",

@@ -79,6 +79,9 @@
     [/\blimes?\b|\blime (juice|zest)/, "lime"],
     [/\bapples?\b/, "apple"],
     [/\bbananas?/, "banana"],
+    // Spices sold as "berries" aren't fruit: "Allspice berries" must not match strawberries in the kitchen
+    [/\ballspice/, "allspice"],
+    [/\bjuniper/, "juniper berries"],
     [/\bberries|\bstrawberr|\bblueberr|\braspberr/, "berries"],
     [/\bginger\b(?! (powder|ground))/, "ginger"],
     [/\beggs?\b|\begg yolks?|\begg whites?/, "eggs"],
