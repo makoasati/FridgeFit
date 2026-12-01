@@ -634,6 +634,23 @@ async function handleRecipeImport(req, res) {
   }
 }
 
+// "Get the photo from the recipe page" on a link recipe saved without one (for example, saved before
+// link imports kept photos): reads the page again for its photo only. No AI, nothing saved here.
+async function handleRecipePhoto(req, res) {
+  if (!requireUser(req, res)) return;
+  const body = await readBody(req);
+  if (!userRecipes.isWebUrl(body.url)) return sendJson(res, 400, { error: "That recipe has no web link." });
+  try {
+    const page = await fetchRecipePage(String(body.url).trim().slice(0, 1000));
+    const { image } = userRecipes.recipeTextFromHtml(page.html, 1000, page.url);
+    writeLog({ type: "user_recipe", event: "photo_lookup", found: !!image });
+    if (!image) return sendJson(res, 404, { error: "That recipe page doesn't have a photo FridgeFit can use." });
+    sendJson(res, 200, { imageUrl: image });
+  } catch (error) {
+    sendJson(res, 422, { error: error.message });
+  }
+}
+
 /* Safety net for text the AI writes that people see: no em/en dashes or exclamation marks
    (the prompts ask for this too). Receipt lines as printed ("raw") are left exactly as they were. */
 function plainText(s) {
@@ -1723,6 +1740,7 @@ export async function handler(req, res) {
       return await adminCommunity(req, res);
     }
     if (route === "POST /api/recipe-import") return (await blockedFromAI(req, res)) || (await handleRecipeImport(req, res));
+    if (route === "POST /api/recipe-photo") return await handleRecipePhoto(req, res);
 
     // AI steps
     if (route === "POST /api/tonight") return (await blockedFromAI(req, res)) || (await handleTonight(req, res));

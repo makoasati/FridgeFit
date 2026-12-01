@@ -144,9 +144,31 @@ test("recipe pages: schema.org Recipe data is used when the page has it", () => 
   assert.doesNotMatch(plain.text, /var x/);
 });
 
+test("recipe photos: @id references, http falling back to og:image, entities, twitter:image", () => {
+  const graph = (recipeImage, extra = []) => `<script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@graph": [
+    { "@type": "ImageObject", "@id": "https://site.example/#primaryimage", url: "https://site.example/hero.jpg" }, ...extra,
+    { "@type": "Recipe", name: "Melt", recipeIngredient: ["bread"], recipeInstructions: ["Toast."], image: recipeImage }] })}</script>`;
+  assert.equal(R.recipeTextFromHtml(graph({ "@id": "https://site.example/#primaryimage" })).image, "https://site.example/hero.jpg", "image given by @id");
+  assert.equal(R.recipeTextFromHtml(graph([{ "@type": "ImageObject", contentUrl: "https://site.example/c.jpg" }])).image, "https://site.example/c.jpg", "contentUrl");
+  const og = `<meta content="https://cdn.example.com/og.jpg?w=1200&#038;h=630" property="og:image">`;
+  assert.equal(R.recipeTextFromHtml(graph("http://old.example/a.jpg") + og).image, "https://cdn.example.com/og.jpg?w=1200&h=630", "http schema image falls back to og:image, with &#038; decoded");
+  assert.equal(R.recipeTextFromHtml(graph(null) + og).image, "https://cdn.example.com/og.jpg?w=1200&h=630", "no schema image: og:image");
+  assert.equal(R.recipeTextFromHtml(`<meta name="twitter:image" content="https://cdn.example.com/tw.jpg"><p>Mix.</p>`).image, "https://cdn.example.com/tw.jpg");
+  assert.equal(R.pageImage(`<meta property="og:image" content="https://x.example/p.jpg">`, null, null), "https://x.example/p.jpg");
+});
+
 test("links to private or local addresses are recognized", () => {
   for (const ip of ["127.0.0.1", "10.1.2.3", "192.168.0.5", "172.20.1.1", "169.254.169.254", "::1", "::ffff:127.0.0.1", "fd00::1"]) assert.ok(R.isPrivateAddress(ip), ip);
   for (const ip of ["8.8.8.8", "151.101.1.1", "2606:4700::1111"]) assert.ok(!R.isPrivateAddress(ip), ip);
+});
+
+test("recipe photos: the widest of several sizes, never a thumbnail over the share image", () => {
+  const ld = (image, og = "") => `${og}<script type="application/ld+json">${JSON.stringify({ "@type": "Recipe", name: "Cookies", recipeIngredient: ["flour"], recipeInstructions: ["Bake."], image })}</script>`;
+  const big = "https://site.example/cookies.jpg";
+  assert.equal(R.recipeTextFromHtml(ld([`${big}?fit=225%2C126`, `${big}?fit=320%2C180`, big])).image, big, "smallest-first list (Pinch of Yum style)");
+  assert.equal(R.recipeTextFromHtml(ld(["https://site.example/c-150x150.jpg", "https://site.example/c-1200x800.jpg"])).image, "https://site.example/c-1200x800.jpg", "WordPress size suffix");
+  assert.equal(R.recipeTextFromHtml(ld([{ "@type": "ImageObject", url: "https://site.example/s.jpg", width: 300 }, { "@type": "ImageObject", url: "https://site.example/l.jpg", width: 1600 }])).image, "https://site.example/l.jpg", "ImageObject width");
+  assert.equal(R.recipeTextFromHtml(ld("https://site.example/t.jpg?w=200", `<meta property="og:image" content="https://site.example/share.jpg">`)).image, "https://site.example/share.jpg", "thumbnail loses to og:image");
 });
 
 test("link imports keep the recipe page's photo: schema.org image first, then og:image, https only", () => {
