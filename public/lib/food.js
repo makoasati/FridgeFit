@@ -3,13 +3,19 @@
  *
  *   standardName(name)      "Organic Baby Spinach 5oz" → "spinach"; "Chicken Thighs" → "chicken"
  *   sameFood(a, b)          do two names mean the same food for recipe matching?
+ *   covers(need, have)      does food from the kitchen count as what the recipe needs? (same food, or one it accepts)
+ *   substitutesFor(name)    confirmed substitutes from the master list (lib/ingredients.js)
  *   isPantryStaple(name)    salt, oil, flour, spices... assumed on hand, never "to buy"
  *   allergensFor(name)      ["Dairy", "Gluten", ...] by the rules below (conservative on purpose)
  *   allergyHits(allergy, ingredients)   does any ingredient trigger this allergy?
  *   dislikesFor(name)       ["Mushrooms", ...] matching the quiz's dislike options
  *
+ * The foods themselves (names, other names, substitutes) are in the master list, lib/ingredients.js,
+ * which must load first.
+ *
  * Written as a plain script: in the browser it sets window.FFFood; on the server,
- * `await import("../public/lib/food.js")` runs it and the same object is on globalThis.FFFood.
+ * `await import("../public/lib/ingredients.js"); await import("../public/lib/food.js")` runs both and
+ * the same objects are on globalThis.
  */
 (function () {
   /* ----------------------------- standard names ----------------------------- */
@@ -18,105 +24,10 @@
   const FILLER = /\b(organic|fresh|freshly|large|small|medium|extra virgin|virgin|extra|big|ripe|raw|whole|warm|cold|hot|boiling|lukewarm|clear|runny|boneless|skinless|free[- ]range|grass[- ]fed|lean|low[- ]fat|reduced[- ]fat|fat[- ]free|unsalted|salted|plain|natural|pure|chopped|diced|sliced|minced|grated|shredded|crushed|ground(?= (cumin|coriander|cinnamon|ginger|nutmeg|black pepper|white pepper|pepper|cloves?|turmeric|cardamom|cardomom|allspice|mustard|paprika|cayenne|mace|fennel|star anise|chil))|finely|roughly|thinly|peeled|deseeded|seeded|trimmed|halved|quartered|cubed|cooked|uncooked|frozen|canned|tinned|dried(?! (fruit|apricot|cranberr|mango))|packed|loosely|heaped|level|good quality|quality|store[- ]bought|homemade|optional|to taste|for (garnish|serving|frying|greasing)|bunch|handful|pinch|dash|sprigs?|cloves?(?= garlic)|of)\b/g;
   const SIZE = /\b\d+(\.\d+)?\s*(oz|ounce|ounces|lb|lbs|pound|pounds|g|gram|grams|kg|ml|l|ct|count|pk|pack|pint|pints|qt|gal|gallon|dozen|doz)\b|\b\d+(\.\d+)?\b|[%()[\]{}®™*#,.!]/g;
 
-  // Ordered: the first match wins, so specific foods come before the general ones they contain.
-  const FAMILIES = [
-    [/\bground (turkey)|\bturkey mince/, "ground turkey"],
-    [/\bground (pork)|\bpork mince|\bminced pork/, "ground pork"],
-    [/\bground (lamb)|\blamb mince|\bminced lamb/, "ground lamb"],
-    [/\bground (beef|chuck)|\bbeef mince|\bminced beef|\bmince\b(?! pie)/, "ground beef"],   // plain "mince" means beef
-    [/\bchicken (stock|broth)|\bchicken bouillon/, "chicken stock"],
-    [/\bbeef (stock|broth)|\bbeef bouillon/, "beef stock"],
-    [/\bvegetable (stock|broth)|\bveg(etable)? bouillon|\bstock cube/, "vegetable stock"],
-    [/\bchicken\b|\bpoussin/, "chicken"],
-    [/\bturkey\b/, "turkey"],
-    [/\bbacon|\bpancetta|\blardons?\b/, "bacon"],
-    [/\bsausage|\bchorizo|\bbratwurst|\bkielbasa/, "sausage"],
-    [/\bham\b|\bprosciutto|\bgammon/, "ham"],
-    [/\bbeef\b|\bsteak|\bsirloin|\bbrisket|\bchuck\b|\bbeef shin|\boxtail/, "beef"],
-    [/\bpork\b|\bpork (chop|loin|belly|shoulder)/, "pork"],
-    [/\blamb\b|\bmutton/, "lamb"],
-    [/\bsalmon/, "salmon"],
-    [/\btuna/, "tuna"],
-    [/\bshrimp|\bprawns?\b|\bking prawn/, "shrimp"],
-    [/\bcod\b|\bhaddock|\bpollock|\bwhite fish|\btilapia|\bsea bass|\bhake/, "white fish"],
-    [/\bbaby spinach|\bspinach/, "spinach"],
-    [/\btomato (paste|puree|purée)/, "tomato paste"],
-    [/\b(chopped|crushed|canned|tinned) tomato|\btomato sauce|\bpassata/, "canned tomatoes"],
-    [/\bcherry tomato|\bplum tomato|\broma tomato|\bvine tomato|\btomatoe?s?\b(?! (paste|puree|purée|sauce|ketchup))/, "tomato"],
-    [/\bscallions?|\bspring onions?|\bgreen onions?/, "green onion"],
-    [/\bred onions?/, "red onion"],
-    [/\bshallots?/, "shallot"],
-    [/\bonions?\b/, "onion"],
-    [/\bgarlic/, "garlic"],
-    [/\bground coriander|\bcoriander (seeds?|powder)/, "coriander"],
-    // In British recipes (most of TheMealDB) plain "coriander" is the fresh herb, i.e. cilantro
-    [/\bcilantro|\bcoriander\b/, "cilantro"],
-    [/\bflat[- ]leaf parsley|\bparsley/, "parsley"],
-    [/\bbasil/, "basil"],
-    [/\bmint\b/, "mint"],
-    [/\baubergines?|\begg ?plants?/, "eggplant"],
-    [/\bcourgettes?|\bzucchinis?/, "zucchini"],
-    [/\b(red|green|yellow|orange)? ?bell peppers?|\b(red|green|yellow) peppers?\b|\bcapsicum/, "bell pepper"],
-    [/\bchil(l)?i(es)? (flakes|powder)|\bcayenne|\bpaprika/, "chili powder"],
-    [/\bjalape(n|ñ)os?|\bchil(l)?i(es)?\b|\bserrano|\bscotch bonnet|\bhabanero|\bbird'?s eye/, "chili pepper"],
-    [/\bmushrooms?|\bchestnut mushroom|\bshiitake|\bportobello|\bcremini/, "mushroom"],
-    [/\bbroccoli|\bbroccolini|\btenderstem/, "broccoli"],
-    [/\bcauliflower/, "cauliflower"],
-    [/\bcarrots?/, "carrot"],
-    [/\bcucumbers?/, "cucumber"],
-    [/\bsweet potato/, "sweet potato"],
-    [/\bpotato(es)?|\bmaris piper|\byukon/, "potato"],
-    [/\bkale|\bcavolo nero/, "kale"],
-    [/\b(romaine|iceberg|little gem|cos)? ?lettuce|\bmixed (salad )?leaves|\bsalad leaves|\brocket|\barugula/, "salad greens"],
-    [/\bcabbage/, "cabbage"],
-    [/\bcelery/, "celery"],
-    [/\bleeks?/, "leek"],
-    [/\bpeas\b|\bpetits pois|\bgarden peas/, "peas"],
-    [/\bgreen beans?|\bstring beans?|\bfine beans/, "green beans"],
-    [/\bsweetcorn|\bcorn (kernels|on the cob)|\bcorn\b(?! ?(flour|starch|meal))/, "corn"],
-    [/\bavocados?/, "avocado"],
-    [/\blemons?\b|\blemon (juice|zest)/, "lemon"],
-    [/\blimes?\b|\blime (juice|zest)/, "lime"],
-    [/\bapples?\b/, "apple"],
-    [/\bbananas?/, "banana"],
-    // Spices sold as "berries" aren't fruit: "Allspice berries" must not match strawberries in the kitchen
-    [/\ballspice/, "allspice"],
-    [/\bjuniper/, "juniper berries"],
-    [/\bberries|\bstrawberr|\bblueberr|\braspberr/, "berries"],
-    [/\bginger\b(?! (powder|ground))/, "ginger"],
-    [/\beggs?\b|\begg yolks?|\begg whites?/, "eggs"],
-    [/\bgreek yog(h)?urt|\byog(h)?urt/, "yogurt"],
-    [/\bsour cream|\bcr[eè]me fra[iî]che/, "sour cream"],
-    [/\bdouble cream|\bheavy cream|\bwhipping cream|\bsingle cream|\blight cream|\bheavy whipping cream|\bcream\b(?! cheese)/, "cream"],
-    [/\bcream cheese|\bmascarpone/, "cream cheese"],
-    [/\bfeta/, "feta"],
-    [/\bmozzarella|\bburrata/, "mozzarella"],
-    [/\bparmesan|\bparmigiano|\bpecorino|\bgrana padano/, "parmesan"],
-    [/\bcheddar|\bmonterey jack|\bcolby|\bgruyere|\bgruyère|\bemmental|\bswiss cheese/, "cheddar"],
-    // Soft fresh cheeses. Farmer's cheese and quark used to fall through to plain "cheese" and match any
-    // block of cheese in the kitchen
-    [/\bricotta|\bcottage cheese|\bfarmers?'?s? cheese|\bfarmer cheese|\bquark|\btvorog|\bqueso fresco|\bpot cheese|\bimeruli/, "ricotta"],
-    [/\bhalloumi|\bpaneer/, "paneer"],
-    [/\bgoat'?s? cheese|\bch[eè]vre/, "goat cheese"],
-    [/\bblue cheese|\bgorgonzola|\broquefort|\bstilton|\bdolcelatte/, "blue cheese"],
-    [/\bcheese\b/, "cheese"],
-    [/\bpeanut butter/, "peanut butter"],
-    [/\b(almond|cashew|nut) butter/, "nut butter"],
-    [/\bcoconut (milk|cream)/, "coconut milk"],
-    [/\b(oat|almond|soy|soya|rice) milk/, "plant milk"],
-    [/\bbutter\b(?!milk|nut|bean| beans)/, "butter"],
-    [/\bbuttermilk/, "buttermilk"],
-    // Not milk chocolate, coconut/almond/oat/soy milk, or condensed/evaporated/powdered milk
-    [/(?<!(coconut|almond|oat|soy|soya|rice|condensed|evaporated|powdered) )\b(whole |semi[- ]skimmed |skimmed |2% )?milk\b(?! ?(chocolate|powder|choc))/, "milk"],
-    [/\btofu/, "tofu"],
-    [/\bbreadcrumbs?|\bpanko/, "breadcrumbs"],
-    [/\bbread flour|\bstrong (white |wholemeal )?flour/, "flour"],
-    [/\bbread\b|\bbaguette|\bsourdough|\bciabatta|\bbrioche|\bbuns?\b|\brolls?\b(?! oats)/, "bread"],
-    [/\btortillas?|\bwraps?\b/, "tortillas"],
-    [/\bspaghetti|\bpenne|\bfusilli|\blinguine|\btagliatelle|\brigatoni|\bmacaroni|\bfarfalle|\borzo|\bpasta\b|\blasagne sheets|\blasagna noodles/, "pasta"],
-    [/\begg noodles|\brice noodles|\budon|\bsoba|\bramen|\bnoodles?\b/, "noodles"],
-    [/\b(basmati|jasmine|long[- ]grain|arborio|brown|white|sushi)? ?rice\b(?! (vinegar|wine|noodles|paper))/, "rice"],
-  ];
+  // The master ingredient list: ordered, the first match wins (see lib/ingredients.js)
+  const ING = (typeof window !== "undefined" ? window : globalThis).FFIngredients;
+  if (!ING) throw new Error("FridgeFit: load lib/ingredients.js before lib/food.js");
+  const FAMILIES = ING.INGREDIENTS.filter((e) => e.match).map((e) => [e.match, e.name]);
 
   function clean(name) {
     return String(name || "")
@@ -140,11 +51,24 @@
 
   // Prepared dishes and leftovers ("Moroccan chicken salad", "soup leftovers", "pimento cheese spread") are their
   // own food: they must not count as the raw ingredient a recipe needs (chicken, cheese).
-  const PREPARED = /\b(leftovers?|salad(?! (leaves|leaf|greens|onions?|cream|cress))|spread|soup|dip|sandwich(es)?|casserole|stew|lasagn[ae](?! (sheets|noodles))|baked dish)\b/;
+  // Ready-made dishes too: "Sushi rolls" is not bread, "egg rolls" are not eggs, a "chicken burrito" is not chicken.
+  const PREPARED = /\b(leftovers?|salad(?! (leaves|leaf|greens|onions?|cream|cress))|spread|soup|dip|sandwich(es)?|casserole|stew|lasagn[ae](?! (sheets|noodles))|baked dish|sushi(?! rice)|maki|nigiri|onigiri|(spring|egg|summer|cinnamon|sausage|california|cabbage|lobster|pizza|jelly|swiss) rolls?|burritos?|quesadillas?|tacos?(?! shells?)|pizzas?(?! (dough|sauce|base|crust))|curry(?! (paste|powder|leaf|leaves|sauce))|nuggets?|arepas?)\b/;
+
+  function isPrepared(name) {
+    return PREPARED.test(String(name || "").toLowerCase());
+  }
+
+  // After a comma comes how to prepare it, not what it is: "garlic, minced", "salt, or", and "ground white
+  // pepper, for the shrimp", which used to read as shrimp
+  const PREP_NOTE = /,\s*(for|or|optional|to|plus|about|at|room|chopped|minced|sliced|diced|peeled|drained|rinsed|thawed|cooked|beaten|grated|pressed|shredded|crushed|cut|torn|thinly|finely|roughly|coarsely|halved|quartered|cubed|divided|softened|melted|chilled|cold|warm|whisked|separated|trimmed|deveined|deseeded|seeded|picked|julienned|skin|skinless|boneless|bone|green parts|white parts|leaves|stems|large|small|medium|freshly|lightly|packed|sifted|zest|juiced?|wild caught|patted|squeezed)\b.*$/i;
 
   function standardName(name) {
-    const raw = String(name || "").toLowerCase();
-    const c = clean(name);
+    const text = String(name || "").replace(PREP_NOTE, "");
+    const raw = text.toLowerCase().trim();
+    // A name that's already standard stays as it is: "salad greens" saved on an item used to become
+    // "salad green" and stop matching every lettuce recipe
+    if (ING.NAMES.has(raw)) return raw;
+    const c = clean(text);
     if (PREPARED.test(raw)) return c.split(" ").filter(Boolean).map(singular).join(" ");
     for (const [re, family] of FAMILIES) if (re.test(raw) || re.test(c)) return family;
     return c.split(" ").filter(Boolean).map(singular).join(" ");
@@ -173,13 +97,38 @@
     return short.every((w) => long.includes(w)) && extra.every((w) => HARMLESS.has(w));
   }
 
+  // The master-list entry for a standard name ("red cabbage" uses "cabbage")
+  function entryFor(std) {
+    if (!std) return null;
+    const exact = ING.entry(std);
+    if (exact) return exact;
+    const last = std.split(" ").pop();
+    return ING.INGREDIENTS.find((e) => e.name.split(" ").pop() === last && sameStandard(e.name, std)) || null;
+  }
+
+  // Does food from the kitchen (standard name) count fully as what the recipe needs? The same food,
+  // or one the recipe's ingredient accepts: a recipe that says just "cheese" is happy with cheddar.
+  function covers(needStd, haveStd) {
+    if (sameStandard(needStd, haveStd)) return true;
+    const e = entryFor(needStd);
+    return !!e && e.accepts.some((a) => sameStandard(a, haveStd));
+  }
+
+  // Confirmed substitutes for an ingredient: [{ use, note, when? }]. Without `when` they work in the
+  // usual dishes and matching may use them; with `when` they're only offered as a swap.
+  function substitutesFor(name) {
+    const e = entryFor(standardName(name));
+    return e ? e.subs.map((s) => ({ ...s })) : [];
+  }
+
   /* ----------------------------- pantry staples ----------------------------- */
   // Assumed on hand, so a recipe never says "you'd need to buy salt". The recipe screen still
   // lets people mark any of these Missing.
   const PANTRY = /^(salt|sea salt|kosher salt|black pepper|pepper|white pepper|peppercorn|water|ice|olive oil|vegetable oil|sunflower oil|canola oil|rapeseed oil|oil|cooking spray|sesame oil|groundnut oil|coconut oil|sugar|caster sugar|brown sugar|granulated sugar|icing sugar|powdered sugar|demerara sugar|honey|maple syrup|golden syrup|flour|all purpose flour|plain flour|self raising flour|self rising flour|cornflour|cornstarch|corn starch|baking powder|baking soda|bicarbonate of soda|yeast|vanilla|vanilla extract|vinegar|white vinegar|red wine vinegar|white wine vinegar|balsamic vinegar|cider vinegar|apple cider vinegar|rice vinegar|soy sauce|light soy sauce|dark soy sauce|worcestershire sauce|ketchup|tomato ketchup|mustard|dijon mustard|english mustard|wholegrain mustard|mayonnaise|hot sauce|tabasco|fish sauce|oyster sauce|vegetable stock|chicken stock|beef stock|onion|garlic|rice|dried oregano|oregano|thyme|dried thyme|rosemary|bay leaf|bay leave|cumin|cumin seed|coriander|coriander seed|turmeric|garam masala|curry powder|chili powder|cinnamon|nutmeg|cloves|clove|cardamom|cardomom|allspice|ginger powder|mixed spice|italian seasoning|herbes de provence|smoked paprika|red pepper flake|sesame seed|stock|bouillon)$/;
   // Judged on the standard name, so plain "coriander" (fresh cilantro) isn't mistaken for the spice
   function isPantryStaple(name) {
-    return PANTRY.test(standardName(name));
+    const std = standardName(name);
+    return PANTRY.test(std) || !!(entryFor(std) || {}).pantry;
   }
 
   /* ----------------------------- allergens ----------------------------- */
@@ -280,7 +229,7 @@
   }
 
   /* ----------------------------- food safety ----------------------------- */
-  const HIGH_RISK = /^(chicken|turkey|beef|ground beef|ground turkey|ground pork|ground lamb|pork|lamb|bacon|sausage|ham|salmon|tuna|shrimp|white fish|eggs|milk|cream|sour cream|yogurt|cream cheese|ricotta|mozzarella|feta|paneer|buttermilk|tofu)$/;
+  const HIGH_RISK = /^(chicken|turkey|beef|ground beef|ground turkey|ground pork|ground lamb|ground chicken|chicken liver|kidney|pork|lamb|goat|veal|duck|bacon|sausage|chorizo|ham|salmon|smoked salmon|tuna|trout|mackerel|sardines|shrimp|white fish|squid|octopus|mussels|clams|crab|lobster|scallops|oysters|eggs|milk|cream|sour cream|yogurt|cream cheese|ricotta|mozzarella|feta|paneer|buttermilk|tofu)$/;
   function isHighRisk(name) {
     return HIGH_RISK.test(standardName(name)) || /\b(leftover|cooked|deli|fish|seafood|meat)\b/i.test(String(name || ""));
   }
@@ -385,6 +334,6 @@
     return p === c || (CUISINE_GROUPS[pick] || []).some((x) => x.toLowerCase() === c);
   }
 
-  const api = { CUISINE_GROUPS, cuisineCovers, DIET_OPTIONS, dietBlocks, dietBlocksFood, carbShare, dietNote, adjustShelfLife, termRegex, dislikeHits, COMMON_ALLERGIES, COMMON_DISLIKES, standardName, sameFood, sameStandard, isPantryStaple, allergensFor, allergyHits, dislikesFor, isHighRisk, ALLERGY_RULES, DISLIKE_RULES };
+  const api = { CUISINE_GROUPS, cuisineCovers, DIET_OPTIONS, dietBlocks, dietBlocksFood, carbShare, dietNote, adjustShelfLife, termRegex, dislikeHits, COMMON_ALLERGIES, COMMON_DISLIKES, standardName, isPrepared, sameFood, sameStandard, covers, substitutesFor, entryFor, isPantryStaple, allergensFor, allergyHits, dislikesFor, isHighRisk, ALLERGY_RULES, DISLIKE_RULES };
   (typeof window !== "undefined" ? window : globalThis).FFFood = api;
 })();

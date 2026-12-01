@@ -199,3 +199,56 @@ test("search says which matches allergies or dislikes hide, and finds saved reci
   assert.deepEqual(search(CATALOG, ctx({ exclude: ["spinachSoup"] }), "spinach soup").results.map((r) => r.recipeId), ["spinachSoup"]);
   assert.deepEqual(search(CATALOG, ctx(), "", "Spicy").hidden, [], "no note without search words");
 });
+
+test("a saved ready-made dish never matches the ingredient in its name, even with an old canonical", () => {
+  const recipe = { id: "toast", name: "Tomato bread", ingredients: [{ name: "Crusty bread" }, { name: "Tomato" }] };
+  const m = matchRecipe(recipe, prepareInventory([{ id: "s", name: "Sushi rolls", canonical: "bread", urgency: "urgent" }]));
+  assert.equal(m.uses.length, 0);
+});
+
+test("recipes are matched with today's food rules, not the canonical saved at import", () => {
+  // Imported when "egg noodles" read as eggs: eggs in the fridge must not cover them now
+  const recipe = { id: "lomein", name: "Lo mein", ingredients: [ing("Egg Noodles", "eggs"), ing("Bok Choy", "bok choy")] };
+  const m = matchRecipe(recipe, prepareInventory([{ id: "e", name: "Eggs", canonical: "eggs", urgency: "soon" }]));
+  assert.equal(m.uses.length, 0);
+  assert.equal(m.toBuy.length, 2);
+});
+
+test("a confirmed substitute from the kitchen counts as on hand, and says so", () => {
+  const recipe = { id: "sauce", name: "Shallot sauce", ingredients: [ing("Shallots", "shallot"), ing("Sherry vinegar", "sherry vinegar"), ing("Cucumber", "cucumber")] };
+  const m = matchRecipe(recipe, prepareInventory([{ id: "ro", name: "Red onions", canonical: "red onion", urgency: "soon" }]));
+  const shallot = m.ingredients.find((i) => i.name === "Shallots");
+  assert.equal(shallot.invId, "ro");
+  assert.equal(shallot.subWith, "Red onions");
+  assert.ok(shallot.subNote);
+  // Sherry vinegar → red wine vinegar, a pantry staple
+  const vinegar = m.ingredients.find((i) => i.name === "Sherry vinegar");
+  assert.equal(vinegar.pantry, true);
+  assert.equal(vinegar.subWith, "red wine vinegar");
+  assert.deepEqual(m.toBuy.map((i) => i.name), ["Cucumber"]);
+  assert.equal(m.subs, 1);
+  // and the app gets it
+  const app = forApp({ ...recipe, steps: [] }, m, "");
+  assert.equal(app.ingredients.find((i) => i.name === "Shallots").subWith, "Red onions");
+});
+
+test("conditional substitutes are never assumed", () => {
+  // Chicken stock for white wine only works in sauces, so it isn't used automatically
+  const recipe = { id: "risotto", name: "Risotto", ingredients: [ing("White wine", "white wine")] };
+  const m = matchRecipe(recipe, prepareInventory([{ id: "cs", name: "Chicken stock", canonical: "chicken stock", urgency: "week" }]));
+  assert.equal(m.ingredients[0].invId, null);
+  assert.equal(m.toBuy.length, 1);
+});
+
+test("the real ingredient beats a substitute, and a general one accepts a specific food", () => {
+  const recipe = { id: "toastie", name: "Cheese toastie", ingredients: [ing("Cheese", "cheese"), ing("Shallot", "shallot")] };
+  const m = matchRecipe(recipe, prepareInventory([
+    { id: "ched", name: "Mature cheddar", urgency: "week" },
+    { id: "on", name: "Onion", urgency: "long" },
+    { id: "sh", name: "Shallots", urgency: "long" },
+  ]));
+  assert.equal(m.ingredients[0].invId, "ched");
+  assert.equal(m.ingredients[0].subWith, undefined, "cheddar counts as cheese outright");
+  assert.equal(m.ingredients[1].invId, "sh");
+  assert.equal(m.subs, 0);
+});

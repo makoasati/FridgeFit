@@ -775,6 +775,8 @@ async function handleTonight(req, res) {
 /* ------------------------- AI step: swaps for one ingredient ------------------------- */
 // Allergies and dislikes are checked in code after the AI answers: anything that hits one is moved
 // to `hidden` (the app says why it isn't offered) and never offered as a swap.
+// Confirmed substitutes from the master ingredient list (lib/ingredients.js) come first, marked
+// `confirmed`; the AI's ideas follow. If the AI can't answer, the confirmed ones are still offered.
 
 async function handleSwaps(req, res) {
   const config = readConfig();
@@ -787,6 +789,8 @@ async function handleSwaps(req, res) {
   const ingredient = body.ingredient && typeof body.ingredient === "object" ? body.ingredient : {};
   if (!String(ingredient.name || "").trim()) return sendJson(res, 400, { error: "Which ingredient should we swap?" });
   const started = Date.now();
+  const cap = (t) => (t ? t[0].toUpperCase() + t.slice(1) : t);
+  const confirmed = F.substitutesFor(ingredient.name).map((x) => ({ name: cap(x.use), note: x.when ? `${x.note}, ${x.when}` : x.note, confirmed: true }));
   try {
     const result = await suggestSwaps({
       ingredient: { name: String(ingredient.name || "").slice(0, 100), amount: String(ingredient.qty || "").slice(0, 60) },
@@ -794,16 +798,23 @@ async function handleSwaps(req, res) {
       atHome: home.map((i) => i.name),
       allergies, dislikes,
       diets: (Array.isArray(prefs.diets) ? prefs.diets : []).filter((d) => d !== "Low-carb"),
-    }, config);
+    }, config).catch((error) => {
+      if (!confirmed.length) throw error;
+      writeLog({ type: "ai_error", step: "swaps", model: config.model, latencyMs: Date.now() - started, error: explainError(error), fallback: "confirmed substitutes" });
+      return { options: [], model: null, request: null, usage: null };
+    });
     const allowed = [];
     const hidden = [];
-    for (const o of result.options) {
+    const fromAI = result.options.filter((o) => !confirmed.some((c) => F.sameFood(c.name, String(o.name || ""))));
+    for (const o of [...confirmed, ...fromAI]) {
       const name = String(o.name || "").trim().slice(0, 80);
       if (!name) continue;
       const leaveOut = /^leave (it )?out$/i.test(name);
-      const homeItem = o.usesHomeItem ? home.find((i) => i.name.toLowerCase() === String(o.usesHomeItem).toLowerCase()) || home.find((i) => F.sameFood(i.name, name)) : null;
+      const homeItem = o.confirmed ? home.find((i) => F.sameFood(i.name, name))
+        : o.usesHomeItem ? home.find((i) => i.name.toLowerCase() === String(o.usesHomeItem).toLowerCase()) || home.find((i) => F.sameFood(i.name, name)) : null;
       const allergens = F.allergensFor(name);
-      const option = { name: leaveOut ? "Leave it out" : name, note: plainText(String(o.note || "")).slice(0, 80), invId: homeItem ? homeItem.id : null, pantry: !!o.pantry && !homeItem, allergens };
+      const pantry = o.confirmed ? F.isPantryStaple(name) : !!o.pantry;
+      const option = { name: leaveOut ? "Leave it out" : name, note: plainText(String(o.note || "")).slice(0, 80), invId: homeItem ? homeItem.id : null, pantry: pantry && !homeItem, allergens, ...(o.confirmed ? { confirmed: true } : {}) };
       const blockedBy = allergies.filter((a) => F.allergyHits(a, [{ name, allergens }])).concat(dislikes.filter((d) => F.dislikeHits(d, [{ name }])))
         .concat((Array.isArray(prefs.diets) ? prefs.diets : []).filter((d) => F.dietBlocksFood(d, name)));
       if (!leaveOut && blockedBy.length) hidden.push({ ...option, allergens: blockedBy });

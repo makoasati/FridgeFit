@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+await import("../public/lib/ingredients.js");
 await import("../public/lib/food.js");
 const F = globalThis.FFFood;
 
@@ -33,8 +34,8 @@ test("standard names: receipt and recipe names land on the same food", () => {
     "Buttermilk": "buttermilk",
     "Coriander": "cilantro",            // British recipes: the fresh herb
     "Fresh coriander": "cilantro",
-    "Ground Coriander": "coriander",    // the spice
-    "Coriander Seeds": "coriander",
+    "Ground Coriander": "ground coriander",   // the spice: its own name, so it never reads as the herb
+    "Coriander Seeds": "ground coriander",
     "Lamb Mince": "ground lamb",
     "Minced Pork": "ground pork",
     "Mince": "ground beef",
@@ -173,4 +174,74 @@ test("specific cheeses don't match a plain block of cheese", () => {
   assert.ok(!F.sameFood("Crumbled blue cheese", "Shredded cheese"));
   assert.ok(F.sameFood("Shredded cheese", "Block cheese"), "plain cheese still matches plain cheese");
   assert.ok(F.allergensFor("Farmers cheese").includes("Dairy"));
+});
+
+test("ready-made dishes are their own food, not the ingredient in their name", () => {
+  // "Sushi rolls" used to become "bread" and show up on a jamón toast as "use today"
+  for (const [dish, ingredient] of [["Sushi rolls", "bread"], ["California roll", "bread"], ["Spring rolls", "bread"], ["Egg rolls", "eggs"],
+    ["Cinnamon rolls", "bread"], ["Sausage rolls", "sausage"], ["Chicken burrito", "chicken"], ["Leftover chicken curry", "chicken"], ["Chicken nuggets", "chicken"]]) {
+    assert.equal(F.sameFood(dish, ingredient), false, `${dish} should not count as ${ingredient}`);
+  }
+  // Plain rolls are still bread, and curry/pizza ingredients still work
+  assert.equal(F.standardName("Dinner rolls"), "bread");
+  assert.equal(F.standardName("Crusty bread rolls"), "bread");
+  assert.equal(F.isPantryStaple("curry powder"), true);
+});
+
+test("the master ingredient list: products named after a food aren't that food", () => {
+  const cases = {
+    "Egg Noodles": "noodles", "Black Eyed Peas": "black-eyed peas", "Yellow Split Peas": "split peas", "Sugar Snap Peas": "snap peas",
+    "Pork Shoulder Steaks": "pork", "Beef Tomatoes": "tomato", "Condensed Milk": "condensed milk", "Ice Cream": "ice cream",
+    "Coconut Cream": "coconut milk", "Cream of tartar": "cream of tartar", "Rice Flour": "rice flour", "Rice Vermicelli": "noodles",
+    "Potato Starch": "potato starch", "Sun-Dried Tomatoes": "sun-dried tomatoes", "Kaffir Lime Leaves": "lime leaves",
+    "Apple Cider Vinegar": "cider vinegar", "Banana Leaves": "banana leaves", "Banana Pepper": "banana pepper",
+    "Corn Tortillas": "corn tortillas", "Sweet Chilli Sauce": "sweet chili sauce", "Red Pepper Flakes": "chili powder",
+    "Ground Ginger": "ground ginger", "Garlic Powder": "garlic powder", "Celery Salt": "celery salt", "Shrimp Paste": "shrimp paste",
+    "Tamarind Paste": "tamarind", "Raspberry Jam": "jam", "Jamón Ibérico": "ham", "Butter Beans": "butter beans", "Chick peas": "chickpeas",
+    "Chicken sausages": "sausage", "Turkey ham": "ham", "Szechuan Peppercorns": "sichuan pepper", "Pasta water": "water",
+    "Corn Flour": "cornstarch", "Bicarbonate of Soda": "baking soda", "Sesame Seed Oil": "sesame oil", "Sushi rice": "rice",
+    "Ground cardomom": "cardamom", "Challots": "shallot", "Bok choi": "bok choy", "Yucca": "cassava", "Fish fillets": "fish fillet",
+  };
+  for (const [input, want] of Object.entries(cases)) assert.equal(F.standardName(input), want, input);
+});
+
+test("prep notes after a comma don't change the food", () => {
+  assert.equal(F.standardName("ground white pepper, for the shrimp"), "white pepper");
+  assert.equal(F.standardName("garlic cloves, minced"), "garlic");
+  assert.equal(F.standardName("salt, or"), "salt");
+  assert.equal(F.standardName("large shrimp, peeled and deveined"), "shrimp");
+});
+
+test("standard names stay standard: a saved 'salad greens' still matches lettuce", () => {
+  for (const e of globalThis.FFIngredients.INGREDIENTS) assert.equal(F.standardName(e.name), e.name, e.name);
+  assert.ok(F.sameFood("salad greens", "Iceberg lettuce"));
+  assert.equal(F.standardName("plant milk"), "plant milk", "not milk");
+  assert.equal(F.standardName("butter bean"), "butter beans", "not butter");
+});
+
+test("every substitute and 'also accepts' name is a standard name in the list, so matching can find it", () => {
+  for (const e of globalThis.FFIngredients.INGREDIENTS) {
+    for (const name of [...e.subs.map((s) => s.use), ...e.accepts]) {
+      assert.equal(F.standardName(name), name, `${e.name} → ${name}`);
+      assert.ok(F.entryFor(name), `${e.name} → ${name} is in the list`);
+    }
+  }
+});
+
+test("covers: a general ingredient accepts specific foods, not the other way round", () => {
+  assert.ok(F.covers("cheese", F.standardName("Mature cheddar")));
+  assert.ok(F.covers("cheese", F.standardName("Mozzarella")));
+  assert.ok(!F.covers("cheddar", F.standardName("Cheese")));
+  assert.ok(F.covers("beans", F.standardName("Cannellini beans")));
+  assert.ok(F.covers("fish fillet", F.standardName("Cod")));
+  assert.ok(F.covers("orange juice", F.standardName("Oranges")));
+  assert.ok(!F.covers("orange", F.standardName("Orange juice")));
+});
+
+test("confirmed substitutes come from the list; conditional ones say when", () => {
+  const subs = F.substitutesFor("Shallots").map((s) => s.use);
+  assert.ok(subs.includes("onion") && subs.includes("red onion"));
+  assert.ok(F.substitutesFor("Buttermilk").some((s) => s.use === "milk" && !s.when));
+  assert.ok(F.substitutesFor("White wine").every((s) => s.when), "stock for wine only works in some dishes");
+  assert.deepEqual(F.substitutesFor("Cucumber"), []);
 });

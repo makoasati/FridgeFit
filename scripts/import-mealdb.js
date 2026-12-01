@@ -15,6 +15,7 @@ import { createStore } from "../lib/store.js";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const envFile = path.join(root, ".env");
 if (fs.existsSync(envFile)) process.loadEnvFile(envFile);
+await import("../public/lib/ingredients.js");
 await import("../public/lib/food.js");
 const F = globalThis.FFFood;
 

@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+await import("../public/lib/ingredients.js");
 await import("../public/lib/food.js");
 await import("../public/lib/recalibrate.js");
 const R = globalThis.FFRecalibrate;
