@@ -298,7 +298,8 @@ screens.recipeForm = () => {
     ${from && !d.id ? `<div class="notice">AI copied this from ${from} and turned it into clear steps. Check it before saving, especially the amounts.</div>` : ""}
     ${d.sourceUrl ? `<p class="muted small-text">From <a href="${escapeHtml(d.sourceUrl)}" target="_blank" rel="noopener">${escapeHtml(new URL(d.sourceUrl).hostname)}</a></p>` : ""}
     ${d.imageUrl ? `<div class="recipe-hero photo form-photo" style="background-image:url('${escapeHtml(d.imageUrl)}')" role="img" aria-label="Recipe photo"></div>
-      <p class="small-text muted">The photo from the recipe page. <button class="link" onclick="syncRecipeDraft(); state.recipeDraft.imageUrl = null; render()">Remove photo</button></p>` : ""}
+      <p class="small-text muted">The photo from the recipe page. <button class="link" onclick="syncRecipeDraft(); state.recipeDraft.imageUrl = null; render()">Remove photo</button></p>`
+      : d.origin === "link" && d.sourceUrl ? `<p class="small-text muted">${d.photoNote ? `${escapeHtml(d.photoNote)} ` : ""}<button class="link" onclick="fetchRecipePhoto()" ${d.photoBusy ? "disabled" : ""}>${d.photoBusy ? "Getting the photo..." : "Get the photo from the recipe page"}</button></p>` : ""}
     ${d.error ? `<div class="notice warn">${escapeHtml(d.error)}</div>` : ""}
     ${similarBox(d)}
     <div class="edit-fields recipe-form">
@@ -321,6 +322,25 @@ screens.recipeForm = () => {
     <button class="btn primary block" onclick="saveMyRecipe()" ${d.saving ? "disabled" : ""}>${d.saving ? (d.shared ? "Checking and saving..." : "Saving...") : d.shared ? "Save and share" : "Save recipe"}</button>
     ${d.id ? `<button class="btn ghost block danger-text" onclick="deleteMyRecipe('${d.id}')">Delete recipe</button>` : ""}`;
 };
+
+/* A link recipe with no photo (saved before imports kept photos, or the photo was removed):
+   read the recipe page again for its photo. It's kept once the person saves. */
+async function fetchRecipePhoto() {
+  syncRecipeDraft();
+  const d = state.recipeDraft;
+  d.photoBusy = true; d.photoNote = ""; render();
+  try {
+    const res = await apiFetch("/api/recipe-photo", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: d.sourceUrl }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    d.imageUrl = data.imageUrl;
+    log("Recipe", `Got the photo from the recipe page for "${d.name.trim()}" (kept when saved)`);
+  } catch (error) {
+    d.photoNote = error.message;
+    log("Recipe", `Couldn't get the photo from the recipe page: ${error.message}`);
+  }
+  if (state.recipeDraft === d) { d.photoBusy = false; render(); }
+}
 
 async function saveMyRecipe() {
   syncRecipeDraft();
