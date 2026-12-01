@@ -23,7 +23,8 @@ import {
   listSenders, addSender, removeSender, senderMap, verifySender, seenMessageIds, markSeen, getSetting, setSetting, learningMetrics, saveShopping,
 } from "./lib/user-data.js";
 import * as rank from "./lib/rank.js";
-import { learnedForAI, predictRating, earlyRating, globalStats } from "./lib/learn.js";
+import { learnedForAI, globalStats } from "./lib/learn.js";
+import * as taste from "./lib/taste.js";
 import { cleanRecipeSteps } from "./lib/steps.js";
 import {
   gmailMessageText, gmailHeader, fromIsAuthentic, ownerOf, senderCodeIn, gmailForwardingConfirmation, addressesIn, newSenderCode,
@@ -272,14 +273,51 @@ async function loadRecipeStats(force = false) {
 }
 const noStats = { saves: 0, makeAgainYes: 0, makeAgainAnswers: 0, makeAgainPct: null };
 
-// Rating guesses on cards (half everyone's rating for the recipe, half this person's for the cuisine)
-// Before there are any ratings, an early estimate from the setup answers (cuisines picked, Yes / No on examples).
+// Everyone's latest rating per recipe, and everyone's setup cuisines, for the community score and
+// "For you" (lib/taste.js). Refreshed every 2 minutes and right after anyone rates a meal.
+const tasteCache = { at: 0, byUser: new Map(), community: {}, prefsByUser: new Map() };
+async function loadTaste(force = false) {
+  if (!store || (!force && Date.now() - tasteCache.at < 120_000)) return tasteCache;
+  tasteCache.at = Date.now();
+  try {
+    const meals = await store.select("meals", {}, { columns: "user_id,recipe_id,rating,cooked_at", order: "cooked_at", desc: true, limit: 50000 });
+    const profiles = await store.select("profiles", {}, { columns: "user_id,prefs", limit: 10000 });
+    const byUser = taste.latestRatings(meals);
+    Object.assign(tasteCache, {
+      byUser, community: taste.communityRatings(byUser),
+      prefsByUser: new Map(profiles.map((p) => [p.user_id, { cuisines: (p.prefs && p.prefs.cuisines) || [], diets: (p.prefs && p.prefs.diets) || [] }])),
+    });
+  } catch (error) {
+    writeLog({ type: "data_error", step: "taste", error: error.message });
+  }
+  return tasteCache;
+}
+
+// Sets ctx.forYou(recipe) for this person: their taste neighbours and own cuisine averages, worked out once
+// per request. Used by ranking (lib/rank.js score) and for the "For you" number on cards.
+async function addTaste(ctx, user, catalog) {
+  const t = await loadTaste();
+  ctx.community = t.community;
+  if (!user) return ctx;
+  const cuisineById = new Map((catalog || []).map((r) => [r.id, r.cuisine]));
+  const prefs = { cuisines: (ctx.prefs && ctx.prefs.cuisines) || [], diets: (ctx.prefs && ctx.prefs.diets) || [] };
+  const neighbours = taste.tasteNeighbours(user.id, t.byUser, t.prefsByUser, prefs);
+  const cuisineCounts = taste.cuisineCounts(t.byUser.get(user.id), (id) => cuisineById.get(id));
+  const memo = new Map();
+  ctx.forYou = (recipe) => {
+    if (!memo.has(recipe.id)) memo.set(recipe.id, taste.forYou(recipe, { viewerId: user.id, byUser: t.byUser, neighbours, cuisineCounts, prefs, covers: (a, b) => !!globalThis.FFFood?.cuisineCovers(a, b) }));
+    return memo.get(recipe.id);
+  };
+  return ctx;
+}
+
+// What cards show: the community rating, and "For you" when there's something real behind it.
+// predictedRating (used for "Highest rated" and the app's own ordering) is For you, else the community's.
 function withPredictions(payload, ctx) {
-  const covers = (pick, cuisine) => globalThis.FFFood?.cuisineCovers(pick, cuisine) || pick === cuisine;
   for (const r of Object.values(payload.recipes || {})) {
-    r.predictedRating = predictRating(r, ctx.learned, ctx.global);
-    r.ratingIsEarly = r.predictedRating == null;
-    if (r.ratingIsEarly) r.predictedRating = earlyRating(r, ctx.prefs, ctx.tasteAnswers, covers);
+    r.ratings = (ctx.community || {})[r.id] || { avg: null, count: 0 };
+    r.forYou = ctx.forYou ? ctx.forYou(r) : null;
+    r.predictedRating = r.forYou ? r.forYou.rating : r.ratings.avg;
     r.stats = (ctx.stats || {})[r.id] || noStats;
   }
   return payload;
@@ -297,6 +335,7 @@ async function recipeRoute(req, res, job, { community = true } = {}) {
     ctx.stats = await loadRecipeStats();
     // Everything but the taste quiz also sees the person's own recipes and public community ones
     const all = community ? catalog.concat(await communityFor(user)) : catalog;
+    await addTaste(ctx, user, all);
     sendJson(res, 200, withPredictions(job(all, ctx, body, user), ctx));
   } catch (error) {
     writeLog({ type: "recipe_error", path: req.url, error: error.message });
@@ -366,6 +405,7 @@ async function saveUserRecipe(req, res) {
     writeLog({ type: "user_recipe", event: id ? "edited" : "added", origin: row.origin, shared: row.shared, review: row.review_status });
     ctx.global = await loadGlobalStats();
     ctx.stats = await loadRecipeStats();
+    await addTaste(ctx, user, []);
     const rows = [userRecipes.toCatalogRow(row, user.id, c.tested[row.id] || 0)];
     if (duplicate) rows.push(duplicate);
     const out = withPredictions(rank.byIds(rows, ctx, rows.map((r) => r.id)), ctx);
@@ -513,6 +553,30 @@ async function fetchRecipePage(url) {
   throw new Error("That link redirects too many times.");
 }
 
+/* Recipes already in FridgeFit that look like the same dish as an import (same name, or most of the same
+   ingredients), shown on the form before anything is saved. Code only, no AI: the AI check at sharing
+   time still makes the final call. Never the person's own recipes, never ones hidden from them. */
+async function similarToDraft(req, draft, body = {}) {
+  try {
+    const user = currentUser(req);
+    const { recipe } = userRecipes.normalizeRecipe({ ...draft, ingredients: (draft.ingredients || []).map((i) => `${i.qty && i.qty !== "to taste" ? `${i.qty} ` : ""}${i.name}`) });
+    if (!recipe) return {};
+    const catalog = await loadCatalog().catch(() => []);
+    const community = (await loadCommunity()).rows.filter((r) => userRecipes.isPublic(r));
+    const found = userRecipes.duplicateCandidates(recipe, catalog.concat(community), { n: 2, minScore: 0.45, exceptUser: user && user.id });
+    if (!found.length) return {};
+    const rows = found.map((f) => catalog.find((r) => r.id === f.id) || userRecipes.toCatalogRow(community.find((r) => r.id === f.id), user && user.id));
+    const ctx = rankContext(body);         // the app sends its usual context: kitchen, setup answers
+    ctx.stats = await loadRecipeStats();
+    await addTaste(ctx, user, rows);
+    const out = withPredictions(rank.byIds(rows, ctx, rows.map((r) => r.id)), ctx);
+    return { similar: found.map((f) => ({ id: f.id, name: f.name, score: f.score })), recipes: out.recipes };
+  } catch (error) {
+    writeLog({ type: "data_error", step: "similar_to_draft", error: error.message });
+    return {};
+  }
+}
+
 // "Add a recipe" → From a photo / From a link: the AI copies it; nothing is saved until the person reviews it
 async function handleRecipeImport(req, res) {
   const config = readConfig();
@@ -562,7 +626,7 @@ async function handleRecipeImport(req, res) {
     if (!draft || !draft.ingredients.length || !draft.steps.length) {
       return sendJson(res, 422, { error: r.problem || "Couldn't find a full recipe there (it needs ingredients and steps). Try another photo or link, or type it in." });
     }
-    sendJson(res, 200, { draft, model: result.model });
+    sendJson(res, 200, { draft, model: result.model, ...(await similarToDraft(req, draft, body)) });
   } catch (error) {
     const message = explainError(error);
     writeLog({ type: "ai_error", step: "recipe_import", model: config.model, latencyMs: Date.now() - started, error: message });
@@ -627,6 +691,7 @@ async function handleTonight(req, res) {
     // Community recipes that passed the AI check (and the person's own) compete for tonight like any other
     const user = currentUser(req);
     if (user) catalog = catalog.concat(await communityFor(user));
+    await addTaste(ctx, user, catalog);
   } catch (error) {
     return sendJson(res, 500, { error: "Couldn't load recipes. Try again in a moment." });
   }
@@ -1632,7 +1697,7 @@ export async function handler(req, res) {
     if (route === "POST /api/meals") return await withUser(req, res, (user, body) => addMeal(store, user, body));
     if (req.method === "PATCH" && pathname.startsWith("/api/meals/")) {
       const mealId = decodeURIComponent(pathname.slice("/api/meals/".length));
-      return await withUser(req, res, (user, body) => { statsCache.at = 0; return updateMeal(store, user, mealId, body); });
+      return await withUser(req, res, (user, body) => { statsCache.at = 0; tasteCache.at = 0; return updateMeal(store, user, mealId, body); });
     }
     if (route === "GET /api/history") {
       const q = new URL(req.url, "http://localhost").searchParams;
