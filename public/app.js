@@ -416,15 +416,23 @@ function lowerFirst(text) {
   return text.charAt(0).toLowerCase() + text.slice(1);
 }
 
-/* Until the user has rated a meal, the rating is a rough early guess (rounded to half a star),
-   so the app doesn't sound more certain on day one than it is. */
-function ratingLine(r) {
-  if (r.predictedRating == null) return "";
-  // Early estimate: from setup answers only (no ratings yet). It sharpens as people rate what they cook.
-  if (r.ratingIsEarly || !state.progress) {
-    return `Early estimate <b>${(Math.round(r.predictedRating * 2) / 2).toFixed(1)} / 5</b>`;
+/* Ratings on a recipe (lib/taste.js on the server):
+     Community  "★ 4.4 · 18 ratings": everyone's latest rating, averaged
+     For you    "For you ★ 4.7": from cooks with your taste and how you rate the cuisine, only when
+                there's something real behind it. The recipe page also says why.
+   The plain-file demo has neither, so it keeps its pretend prediction. */
+function ratingLine(r, { long = false } = {}) {
+  if (!r.ratings && !r.forYou) {
+    return r.predictedRating == null ? "" : `Predicted for you <b>${r.predictedRating.toFixed(1)} / 5</b>`;
   }
-  return `Predicted for you <b>${r.predictedRating.toFixed(1)} / 5</b>`;
+  const parts = [];
+  const c = r.ratings || { count: 0 };
+  if (c.count) parts.push(`<span class="rating-community" title="Everyone's ratings">★ <b>${c.avg.toFixed(1)}</b> · ${c.count} rating${c.count === 1 ? "" : "s"}</span>`);
+  else if (long) parts.push(`<span class="rating-community muted">No ratings yet. Be the first to cook it.</span>`);
+  const f = r.forYou;
+  if (f && f.basis !== "you") parts.push(`<span class="rating-foryou" title="${escapeHtml(f.reason)}">For you ★ <b>${f.rating.toFixed(1)}</b>${long ? ` <span class="muted">· ${escapeHtml(f.reason)}</span>` : ""}</span>`);
+  if (f && f.basis === "you") parts.push(`<span class="rating-foryou">You rated it ★ <b>${f.rating}</b></span>`);
+  return parts.join(" · ");
 }
 
 /* The inventory item for an id, if it's still usable (not spoiled or missing, and not probably gone) */
@@ -1202,7 +1210,7 @@ const CATALOG_CHIPS = ["30 min", "15 min", "Vegetarian", "Spicy", "Chicken", "Pa
 /* The recipe's photo when it has one (catalog recipes), otherwise its emoji on a colored square */
 function recipeThumb(r, cls) {
   return r.image
-    ? `<div class="${cls} photo" style="background-image:url('${escapeHtml(r.image)}${cls === "recipe-img" ? "" : "/preview"}')" role="img" aria-label="${escapeHtml(r.name)}"></div>`
+    ? `<div class="${cls} photo" style="background-image:url('${escapeHtml(r.image)}${cls === "recipe-img" || !/themealdb\.com/i.test(r.image) ? "" : "/preview"}')" role="img" aria-label="${escapeHtml(r.name)}"></div>`
     : `<div class="${cls}">${cuisineLabel(r)}</div>`;
 }
 
@@ -1353,7 +1361,7 @@ screens.recipe = () => {
       <div><b>${escapeHtml((adaptedFor(id) || r).difficulty)}</b><span>${cookSteps(id).length} steps</span></div>
       <div><b>${toBuyCount(id) ? `${toBuyCount(id)} to buy` : "None"}</b><span>${toBuyCount(id) ? "Ingredients" : "To buy"}</span></div>
     </div>
-    ${ratingLine(r) ? `<div class="predicted">${ratingLine(r)}</div>` : ""}
+    ${ratingLine(r, { long: true }) ? `<div class="predicted">${ratingLine(r, { long: true })}</div>` : ""}
     ${(r.tags || []).includes("Plan ahead") ? `<div class="notice">Needs some time ahead (marinating, chilling or rising). Check the steps before you start.</div>` : ""}
     ${rv.notice ? `<div class="notice">${rv.notice}</div>` : ""}
     ${freshnessCard(id)}

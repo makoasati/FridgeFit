@@ -204,12 +204,15 @@ async function runRecipeImport(body, mode) {
   const started = Date.now();
   const what = { photo: `${(body.images || []).length} photo(s)`, text: "pasted text", link: "a link" }[mode];
   try {
-    const res = await apiFetch("/api/recipe-import", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    // With the usual ranking context, so recipes it finds already in FridgeFit come back with "For you"
+    const res = await apiFetch("/api/recipe-import", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...rankContext([]), ...body }) });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { pasteInstead: !!data.pasteInstead });
     log("AI", `Imported a recipe from ${what} in ${((Date.now() - started) / 1000).toFixed(1)}s (${data.model}): "${data.draft.name}", ${data.draft.ingredients.length} ingredients, ${data.draft.steps.length} steps. Opened for checking before saving.`);
     state.recipeImport.busy = false;
-    openRecipeForm(data.draft);
+    rememberRecipes(data.recipes);
+    if ((data.similar || []).length) log("Recipe", `Looks like recipes already in FridgeFit: ${data.similar.map((x) => `"${x.name}"`).join(", ")}`);
+    openRecipeForm({ ...data.draft, similar: data.similar || [] });
   } catch (error) {
     log("AI", `Recipe import from ${what} failed: ${error.message}`);
     // The site won't let apps read the page (or there's no recipe text in it): switch to pasting its text,
@@ -239,8 +242,36 @@ function openRecipeForm(d, id = null) {
     ingredients: (d.ingredients || []).map(lineFor).join("\n"), steps: (d.steps || []).join("\n"),
     // New recipes are shared by default (after the AI check); an edit keeps what the person chose
     shared: id ? !!d.shared : canShare(), error: "", saving: false,
+    similar: (d.similar || []).filter((x) => recipeById(x.id)),
   };
   go("recipeForm");
+}
+
+/* "Already in FridgeFit?" on the form: the recipes that look like the same dish, as cards to open or save.
+   Saving yours anyway is fine; the AI check decides whether it can be shared. */
+function similarBox(d) {
+  const list = (d.similar || []).filter((x) => recipeById(x.id));
+  if (!list.length || d.id) return "";
+  return `<div class="similar-box">
+    <b>This looks like ${list.length === 1 ? "a recipe" : "recipes"} already in FridgeFit</b>
+    <p class="small-text muted">Save ${list.length === 1 ? "it" : "one"} to your cookbook instead, or keep going if yours is different.</p>
+    ${list.map((x) => {
+      const r = recipeById(x.id);
+      const saved = state.saved.includes(x.id);
+      return `<div class="similar-row">${recipeThumb(r, "saved-emoji")}
+        <span class="similar-text"><b>${escapeHtml(r.name)}</b><small>${[ratingLine(r), recipeStatsLine(r)].filter(Boolean).join(" · ") || `${r.minutes} min`}</small></span>
+        <span class="similar-actions"><button class="btn ghost small" onclick="openRecipe('${x.id}')">Open</button>
+        <button class="btn ${saved ? "soft" : "primary"} small" onclick="saveSimilarInstead('${x.id}')" ${saved ? "disabled" : ""}>${saved ? "Saved" : "Save this one"}</button></span></div>`;
+    }).join("")}
+  </div>`;
+}
+
+function saveSimilarInstead(id) {
+  syncRecipeDraft();
+  if (!state.saved.includes(id)) state.saved.push(id);
+  log("Recipe", `Saved "${recipeById(id).name}" to the cookbook instead of adding a copy`);
+  toast(`Saved "${recipeById(id).name}" to your cookbook.`);
+  render();
 }
 
 function editMyRecipe(id) {
@@ -269,6 +300,7 @@ screens.recipeForm = () => {
     ${d.imageUrl ? `<div class="recipe-hero photo form-photo" style="background-image:url('${escapeHtml(d.imageUrl)}')" role="img" aria-label="Recipe photo"></div>
       <p class="small-text muted">The photo from the recipe page. <button class="link" onclick="syncRecipeDraft(); state.recipeDraft.imageUrl = null; render()">Remove photo</button></p>` : ""}
     ${d.error ? `<div class="notice warn">${escapeHtml(d.error)}</div>` : ""}
+    ${similarBox(d)}
     <div class="edit-fields recipe-form">
       ${field("name", "Recipe name", 'placeholder="e.g. Grandma\'s lentil soup" maxlength="120"')}
       <div class="row">
