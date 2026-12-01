@@ -148,3 +148,26 @@ test("links to private or local addresses are recognized", () => {
   for (const ip of ["127.0.0.1", "10.1.2.3", "192.168.0.5", "172.20.1.1", "169.254.169.254", "::1", "::ffff:127.0.0.1", "fd00::1"]) assert.ok(R.isPrivateAddress(ip), ip);
   for (const ip of ["8.8.8.8", "151.101.1.1", "2606:4700::1111"]) assert.ok(!R.isPrivateAddress(ip), ip);
 });
+
+test("link imports keep the recipe page's photo: schema.org image first, then og:image, https only", () => {
+  const ld = (image) => `<script type="application/ld+json">${JSON.stringify({ "@type": "Recipe", name: "Bread", recipeIngredient: ["flour"], recipeInstructions: ["Bake."], image })}</script>`;
+  assert.equal(R.recipeTextFromHtml(ld("https://cdn.example.com/a.jpg")).image, "https://cdn.example.com/a.jpg");
+  assert.equal(R.recipeTextFromHtml(ld(["https://cdn.example.com/1.jpg", "https://cdn.example.com/2.jpg"])).image, "https://cdn.example.com/1.jpg");
+  assert.equal(R.recipeTextFromHtml(ld({ "@type": "ImageObject", url: "https://cdn.example.com/obj.jpg" })).image, "https://cdn.example.com/obj.jpg");
+  const og = `<meta property="og:image" content="/img/hero.jpg"><p>Mix the flour.</p>`;
+  assert.equal(R.recipeTextFromHtml(og, 30000, "https://site.example/recipe").image, "https://site.example/img/hero.jpg", "relative og:image made full");
+  assert.equal(R.recipeTextFromHtml(ld("http://insecure.example/a.jpg")).image, null, "no plain http images");
+  assert.equal(R.recipeTextFromHtml("<p>No photo here</p>").image, null);
+  // Saved only for link imports, and only an https link
+  const base = { name: "x", ingredients: ["y"], steps: ["z"] };
+  assert.equal(R.normalizeRecipe({ ...base, origin: "link", imageUrl: "https://cdn.example.com/a.jpg" }).recipe.image_url, "https://cdn.example.com/a.jpg");
+  assert.equal(R.normalizeRecipe({ ...base, origin: "typed", imageUrl: "https://cdn.example.com/a.jpg" }).recipe.image_url, null);
+  assert.equal(R.normalizeRecipe({ ...base, origin: "link", imageUrl: "javascript:alert(1)" }).recipe.image_url, null);
+});
+
+test("saved recipes get today's food rules: farmer's cheese stored as plain 'cheese' is a fresh cheese now", () => {
+  const row = { id: "u-9", user_id: "me", name: "Khachapuri", ingredients: [{ key: "cheese", name: "Farmers cheese", qty: "1 cup", canonical: "cheese", pantry: false }] };
+  assert.equal(R.toCatalogRow(row, "me").ingredients[0].canonical, "ricotta");
+  assert.equal(R.toCatalogRow(row, "me", 0).image_url, null);
+  assert.equal(R.toCatalogRow({ ...row, image_url: "https://cdn.example.com/k.jpg" }, "me").image_url, "https://cdn.example.com/k.jpg");
+});

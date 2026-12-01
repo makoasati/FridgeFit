@@ -90,8 +90,12 @@
     [/\bmozzarella|\bburrata/, "mozzarella"],
     [/\bparmesan|\bparmigiano|\bpecorino|\bgrana padano/, "parmesan"],
     [/\bcheddar|\bmonterey jack|\bcolby|\bgruyere|\bgruyère|\bemmental|\bswiss cheese/, "cheddar"],
-    [/\bricotta|\bcottage cheese/, "ricotta"],
+    // Soft fresh cheeses. Farmer's cheese and quark used to fall through to plain "cheese" and match any
+    // block of cheese in the kitchen
+    [/\bricotta|\bcottage cheese|\bfarmers?'?s? cheese|\bfarmer cheese|\bquark|\btvorog|\bqueso fresco|\bpot cheese|\bimeruli/, "ricotta"],
     [/\bhalloumi|\bpaneer/, "paneer"],
+    [/\bgoat'?s? cheese|\bch[eè]vre/, "goat cheese"],
+    [/\bblue cheese|\bgorgonzola|\broquefort|\bstilton|\bdolcelatte/, "blue cheese"],
     [/\bcheese\b/, "cheese"],
     [/\bpeanut butter/, "peanut butter"],
     [/\b(almond|cashew|nut) butter/, "nut butter"],

@@ -516,7 +516,7 @@ export const IMPORT_RECIPE_PROMPT = `You copy a recipe into FridgeFit, a cooking
 Copy faithfully. Never invent ingredients, amounts or steps that aren't in the source:
 - found: false when there is no recipe in it (then leave the other fields empty). problem: one short sentence saying why, for example "The photo is too blurry to read the amounts." Otherwise an empty string.
 - name: the recipe's name as written (in sentence case if it's all capitals).
-- ingredients: every ingredient, in order. amount is exactly what the source says ("2 cups", "1 large", "to taste"), or an empty string if it gives none. name is the food in plain words ("onion, finely chopped" is fine).
+- ingredients: every ingredient, in order. amount is exactly what the source says ("2 cups", "1 large", "to taste"), or an empty string if it gives none. name starts with the food in plain words ("onion, finely chopped" is fine). Extra notes go at the end of name after a comma, never in amount: "4 eggs + 1 for the egg wash" is amount "5" and name "eggs, 1 of them for the egg wash".
 - steps: the method as clear steps, one or two short sentences each, keeping every quantity, temperature and time. Split long paragraphs; drop chatty stories, ads and tips that aren't part of cooking it. Don't add steps.
 - totalMinutes: the total time if the source gives it; otherwise your realistic estimate from the method. difficulty: Easy, Medium or Hard for a home cook. servings: as given, or your best estimate. cuisine: one word or two if clear (Italian, Mexican), otherwise an empty string.
 - allergens: every allergen the recipe contains, from this list only: Celery, Coconut, Corn, Dairy, Eggs, Fish, Gluten, Mustard, Peanuts, Sesame, Shellfish, Soy, Sulfites, Tree nuts. Be conservative.

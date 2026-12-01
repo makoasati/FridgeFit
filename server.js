@@ -354,7 +354,14 @@ async function saveUserRecipe(req, res) {
       Object.assign(row, review.fields);
       duplicate = review.duplicate;
     }
-    await store.upsert("user_recipes", [row], "id");
+    try {
+      await store.upsert("user_recipes", [row], "id");
+    } catch (err) {
+      // Before migration 009 the table has no image_url column: save the recipe without its photo
+      if (!/image_url/.test(err.message)) throw err;
+      delete row.image_url;
+      await store.upsert("user_recipes", [row], "id");
+    }
     const c = await loadCommunity(true);
     writeLog({ type: "user_recipe", event: id ? "edited" : "added", origin: row.origin, shared: row.shared, review: row.review_status });
     ctx.global = await loadGlobalStats();
@@ -513,11 +520,13 @@ async function handleRecipeImport(req, res) {
   const started = Date.now();
   let source;
   let sourceUrl = null;
+  let imageUrl = null;
   try {
     if (body.url) {
       const page = await fetchRecipePage(String(body.url).trim().slice(0, 1000));
       sourceUrl = page.url;
-      const { kind, text } = userRecipes.recipeTextFromHtml(page.html);
+      const { kind, text, image } = userRecipes.recipeTextFromHtml(page.html, 30000, page.url);
+      imageUrl = image;
       if (text.trim().length < 80) throw Object.assign(new Error("Couldn't find a recipe on that page."), { pasteInstead: true });
       source = { url: page.url, text, kind };
     } else if (typeof body.text === "string" && body.text.trim()) {
@@ -546,7 +555,7 @@ async function handleRecipeImport(req, res) {
     const draft = r.found ? {
       name: r.name, cuisine: r.cuisine, minutes: r.totalMinutes || null, difficulty: r.difficulty, servings: r.servings || null,
       ingredients: (r.ingredients || []).map((i) => ({ qty: i.amount, name: i.name })), steps: r.steps || [], allergens: r.allergens || [],
-      origin: source.images ? "photo" : source.pasted != null ? "text" : "link", sourceUrl,
+      origin: source.images ? "photo" : source.pasted != null ? "text" : "link", sourceUrl, imageUrl,
     } : null;
     writeLog({ type: "ai_request", step: "recipe_import", from: source.images ? `photo (${source.images.length})` : source.pasted != null ? "pasted text" : `link (${source.kind})`, provider: config.provider, model: result.model,
       latencyMs: Date.now() - started, found: !!r.found, request: detail(JSON.parse(JSON.stringify(result.request, (k, v) => (k === "data" ? "[photo]" : v)))), output: detail(r), usage: result.usage });
